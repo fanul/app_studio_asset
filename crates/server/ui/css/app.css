@@ -177,9 +177,9 @@ details > summary::-webkit-details-marker { display: none; }
 .swatch-row li { width: 20px; height: 20px; border-radius: var(--radius-sm); border: 1px solid rgb(15 23 42 / 0.25); }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 0 0 10px; min-height: 32px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); font-size: 12px; font-family: var(--mono); }
-.chip.is-derived { padding-right: 10px; background: var(--inset); border-style: dashed; color: var(--muted); }
-.chip-remove { width: 32px; height: 32px; display: grid; place-items: center; border: 0; background: none; border-radius: var(--radius-sm); cursor: pointer; color: var(--muted); }
+.chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 0 0 10px; min-height: var(--hit); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); font-size: 12px; font-family: var(--mono); }
+.chip.is-derived { padding-right: 10px; min-height: 28px; background: var(--inset); border-style: dashed; color: var(--muted); }
+.chip-remove { width: var(--hit); height: var(--hit); display: grid; place-items: center; border: 0; background: none; border-radius: var(--radius-sm); cursor: pointer; color: var(--muted); }
 .chip-remove:hover { background: var(--danger-soft); color: var(--danger); }
 .tag-input { display: flex; gap: 6px; }
 
@@ -245,7 +245,7 @@ details > summary::-webkit-details-marker { display: none; }
 /* ---------- canvas ---------- */
 .canvas-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
 .segmented { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
-.segmented .btn { min-height: 40px; min-width: 40px; padding: 0 10px; }
+.segmented .btn { padding: 0 10px; }
 .segmented .btn-icon { padding: 0; }
 .segmented-label { font-size: 12px; color: var(--muted); padding: 0 6px; }
 .zoom-value { min-width: 48px; text-align: center; font-size: 12px; color: var(--muted); }

@@ -335,6 +335,17 @@ async function loadBefore() {
   before = { snapshotId: snapshot.id, manifest: await api.get(`/assets/${state.asset.id}/history/${snapshot.id}`) };
 }
 
+/** Keeps every point's touch target at 44 CSS px, whatever the board's size and zoom. */
+function sizeHitAreas(root) {
+  const svg = root.querySelector('svg.board');
+  if (!svg) return;
+  const rect = svg.getBoundingClientRect();
+  // The square board is fitted inside the element, so the shorter side sets the scale.
+  const pixelsPerUnit = (Math.min(rect.width, rect.height) / BOARD) * camera.zoom;
+  if (!(pixelsPerUnit > 0)) return;
+  for (const hit of svg.querySelectorAll('.marker-hit')) hit.setAttribute('r', 22 / pixelsPerUnit);
+}
+
 let deferred = false;
 
 export function renderCanvas() {
@@ -357,6 +368,7 @@ export function renderCanvas() {
     add(root, h('div', { class: 'board-wrap' }, board(asset)));
   }
   add(root, candidateTray());
+  sizeHitAreas(root);
   if (focused) root.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
 }
 
@@ -375,6 +387,8 @@ export const canvasActions = {
   'zoom.fit': () => { Object.assign(camera, { zoom: 1, x: 0, y: 0 }); renderCanvas(); },
   'canvas.mode': async (mode) => {
     state.canvasMode = mode;
+    // Comparing the base with itself shows nothing: start with the first variant on the right.
+    if (mode === 'compare' && state.compare.a === state.compare.b && state.asset?.variants.length) state.compare = { a: 'base', b: state.asset.variants[0].id };
     if (mode === 'before_after') await loadBefore();
     renderCanvas();
   },

@@ -137,8 +137,8 @@ function sprite(kind, node) {
     if (state.stageSelection.length === 1 && (editable() || kind === 'obstacle')) {
       add(group, 
         s('line', { class: 'handle-stem', x1: 0, y1: box.y - 4, x2: 0, y2: box.y - 30 }),
-        s('g', { 'data-hit': 'rotate', 'data-id': node.id, class: 'handle', transform: `translate(0 ${box.y - 30})` }, s('circle', { r: 22, class: 'handle-hit' }), s('circle', { r: 8 }), s('title', { text: t('stage.rotate_handle') })),
-        s('g', { 'data-hit': 'scale', 'data-id': node.id, class: 'handle', transform: `translate(${box.x + box.width + 4} ${box.y + box.height + 4})` }, s('circle', { r: 22, class: 'handle-hit' }), s('rect', { x: -7, y: -7, width: 14, height: 14 }), s('title', { text: t('stage.scale_handle') })));
+        s('g', { 'data-hit': 'rotate', 'data-id': node.id, class: 'handle', transform: `translate(0 ${box.y - 30}) scale(${1 / (camera.zoom * pose.scale)})` }, s('circle', { r: 22, class: 'handle-hit' }), s('circle', { r: 8 }), s('title', { text: t('stage.rotate_handle') })),
+        s('g', { 'data-hit': 'scale', 'data-id': node.id, class: 'handle', transform: `translate(${box.x + box.width + 4} ${box.y + box.height + 4}) scale(${1 / (camera.zoom * pose.scale)})` }, s('circle', { r: 22, class: 'handle-hit' }), s('rect', { x: -7, y: -7, width: 14, height: 14 }), s('title', { text: t('stage.scale_handle') })));
     }
   }
   return group;
@@ -200,7 +200,8 @@ function pointHandles() {
     const last = pointIndex === points.length - 1;
     const role = action.type === 'jump' ? (pointIndex === 0 ? 'apex' : 'end') : bezier && !last ? 'control' : last ? 'end' : 'waypoint';
     const shape = { apex: s('path', { d: 'M0 -10 L10 0 L0 10 L-10 0 Z' }), control: s('rect', { x: -7, y: -7, width: 14, height: 14 }), end: s('circle', { r: 9 }), waypoint: s('circle', { r: 7 }) }[role];
-    nodes.push(s('g', { class: `handle handle-${role}`, transform: `translate(${point.x} ${point.y})`, 'data-hit': 'point', 'data-index': pointIndex, tabindex: 0, role: 'button', 'aria-label': t(`stage.handle_${role}`, { x: Math.round(point.x), y: Math.round(point.y) }) },
+    // Handles keep their on-screen size (and a 44 px touch target) at any zoom.
+    nodes.push(s('g', { class: `handle handle-${role}`, transform: `translate(${point.x} ${point.y}) scale(${1 / camera.zoom})`, 'data-hit': 'point', 'data-index': pointIndex, tabindex: 0, role: 'button', 'aria-label': t(`stage.handle_${role}`, { x: Math.round(point.x), y: Math.round(point.y) }) },
       s('circle', { r: 22, class: 'handle-hit' }), shape, s('title', { text: t(`stage.handle_${role}`, { x: Math.round(point.x), y: Math.round(point.y) }) })));
   });
   return nodes;
