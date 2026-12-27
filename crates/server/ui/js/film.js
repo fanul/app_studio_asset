@@ -145,7 +145,8 @@ export class FilmPlayer {
     // In a short film everyone is built before the first frame, so nothing hitches when
     // a shot starts. A long film would hold hundreds of figures at once that way.
     const started = performance.now();
-    if ((film?.shots.length || 0) <= PREBUILD_SHOTS) for (const shot of film.shots) this.eachPerformer(shot, (cue, nth, copy) => this.actor(cue.cast, cue.expression, `${nth}:${copy}`));
+    const shots = film?.shots || [];
+    if (shots.length <= PREBUILD_SHOTS) for (const shot of shots) this.eachPerformer(shot, (cue, nth, copy) => this.actor(cue.cast, cue.expression, `${nth}:${copy}`));
     this.built = { ms: Math.round(performance.now() - started), actors: this.actors.size };
     this.frames = [];
     this.pause();
