@@ -31,6 +31,7 @@ static FILES: &[(&str, &[u8])] = embedded![
     "js/wardrobe.js",
     "js/viewport.js",
     "js/film.js",
+    "js/film-stage.js",
     "js/prefs.js",
     "js/sound.js",
     "vendor/three/three.module.js",

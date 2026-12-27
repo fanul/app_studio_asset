@@ -45,6 +45,7 @@
     { "id": "cardigan", "slot": "outer", "name": { "id": "Kardigan", "en": "Cardigan" }, "shape": "outer", "params": { "sleeve": "long", "length": "hip", "open": true, "ribbed": true }, "colors": ["#8C5A7A", "#6E4560"], "tags": ["hangat", "kasual"] },
     { "id": "windbreaker", "slot": "outer", "name": { "id": "Jaket parasut", "en": "Windbreaker" }, "shape": "outer", "params": { "sleeve": "long", "length": "hip", "open": false, "collar": "hood", "zip": true }, "colors": ["#2F8F8A", "#FAFAF7"], "tags": ["outdoor", "angin", "gunung"] },
     { "id": "apron", "slot": "outer", "name": { "id": "Celemek", "en": "Apron" }, "shape": "apron", "params": {}, "colors": ["#7A4B2A", "#FAFAF7"], "tags": ["dapur", "kitchen", "kerja"] },
+    { "id": "kafan", "slot": "outer", "name": { "id": "Kain kafan", "en": "Burial shroud" }, "shape": "shroud", "params": {}, "colors": ["#F4F1E6", "#CFC6AC"], "tags": ["pocong", "kafan", "hantu", "shroud", "ghost"] },
 
     { "id": "trousers", "slot": "bottom", "name": { "id": "Celana panjang", "en": "Trousers" }, "shape": "bottom", "params": { "kind": "pants" }, "colors": ["#3A3F4B", "#2B2D33"], "tags": ["rapi", "formal"] },
     { "id": "jeans", "slot": "bottom", "name": { "id": "Jeans", "en": "Jeans" }, "shape": "bottom", "params": { "kind": "pants", "cuffs": true }, "colors": ["#3C5A80", "#6F8FB5"], "tags": ["kasual", "casual", "denim"] },
@@ -202,6 +203,7 @@
   ],
   "words": [
     { "id": "sumo", "kind": "role", "name": { "id": "Pesumo", "en": "Sumo wrestler" }, "keys": ["sumo", "pesumo", "rikishi"], "set": { "bottom": "mawashi", "build": 46, "hair": ["hair-topknot", "#1F1A17"], "pose": "hips", "expression": "focused" } },
+    { "id": "pocong", "kind": "role", "name": { "id": "Pocong", "en": "Shrouded ghost" }, "keys": ["pocong", "kafan", "shroud"], "set": { "outer": "kafan", "pose": "idle", "expression": "sleepy", "motion": "hop" } },
     { "id": "courier", "kind": "role", "name": { "id": "Kurir", "en": "Courier" }, "keys": ["kurir", "courier", "ojol", "pengantar"], "set": { "top": ["polo", "#2F8F5B", "#FAFAF7"], "bottom": "jeans", "shoes": "sneakers", "hat": ["cap", "#2F8F5B", "#FAFAF7"], "bag": "delivery-bag", "prop": "parcel", "pose": "hold", "expression": "happy" } },
     { "id": "student", "kind": "role", "name": { "id": "Pelajar", "en": "Student" }, "keys": ["pelajar", "siswa", "murid", "sekolah", "student", "school"], "set": { "top": "school-shirt", "bottom": "school-shorts", "shoes": "school-shoes", "hat": ["cap", "#C8433B", "#FAFAF7"], "bag": "backpack", "prop": "book", "pose": "wave", "expression": "happy" } },
     { "id": "doctor", "kind": "role", "name": { "id": "Dokter", "en": "Doctor" }, "keys": ["dokter", "doctor"], "set": { "top": ["shirt", "#BFD8EA", "#9AA3AD"], "outer": "lab-coat", "bottom": "trousers", "shoes": "loafers", "neck": "stethoscope", "glasses": "round-glasses", "prop": "clipboard", "pose": "hold", "expression": "relieved" } },
@@ -265,7 +267,8 @@
     { "slug": "santri", "name": "Santri", "words": "santri", "skin": "#D9A273", "hair": ["hair-short", "#1F1A17"] },
     { "slug": "atlet", "name": "Atlet", "words": "atlet riang", "skin": "#8E5A36", "hair": ["hair-spiky", "#1F1A17"] },
     { "slug": "wisatawan", "name": "Wisatawan", "words": "wisatawan", "skin": "#EDC29B", "hair": ["hair-long", "#A9713F"] },
-    { "slug": "pesumo", "name": "Pesumo", "words": "sumo", "skin": "#EDC29B", "eyes": "almond", "nose": "wide" }
+    { "slug": "pesumo", "name": "Pesumo", "words": "sumo", "skin": "#EDC29B", "eyes": "almond", "nose": "wide" },
+    { "slug": "pocong", "name": "Pocong", "words": "pocong", "note": "Hantu berkafan putih. Kafannya sudah lengkap dengan simpul di atas kepala dan tali di leher, pinggang dan kaki. Tidak punya tangan dan kaki yang terlihat: bergeraknya melompat (motion hop).", "skin": "#D8D2C2", "eyes": "round" }
   ],
   "props": [
     { "slug": "tas", "type": "item", "name": "Tas", "category": "bag", "tags": ["tas", "bag"],

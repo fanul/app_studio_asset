@@ -5,9 +5,10 @@ mod http;
 mod ui;
 
 use application::{Ctx, Studio};
-use infrastructure::{FsFiles, LlmGateway, SqliteStore};
+use infrastructure::{FsFiles, LlmGateway, SqliteStore, Telemetry};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
 fn init_logging() {
@@ -24,6 +25,18 @@ fn init_logging() {
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
     tracing::info!("shutdown requested");
+}
+
+/// How often the process's memory, processor time and disk use go into the log.
+const SAMPLE_EVERY: Duration = Duration::from_secs(60);
+
+async fn sample_resources(telemetry: Arc<Telemetry>) {
+    let mut ticks = tokio::time::interval(SAMPLE_EVERY);
+    ticks.tick().await; // the first tick is immediate, and the start event covers it
+    loop {
+        ticks.tick().await;
+        telemetry.record("process.sample", telemetry.resources());
+    }
 }
 
 #[tokio::main]
@@ -54,7 +67,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if llm.status().ready {
         tracing::info!(model = %llm.status().model, "a language model is connected");
     }
-    axum::serve(listener, http::router(studio, llm))
+    let telemetry = Arc::new(Telemetry::open(&data_dir)?);
+    tracing::info!(log = %telemetry.path().display(), "telemetry is written as one JSON object per line");
+    telemetry.record(
+        "server.start",
+        serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "address": address,
+            "model": llm.status().model,
+            "resources": telemetry.resources(),
+        }),
+    );
+    tokio::spawn(sample_resources(telemetry.clone()));
+    axum::serve(listener, http::router(studio, llm, telemetry))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())

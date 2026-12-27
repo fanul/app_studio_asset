@@ -103,10 +103,45 @@ step. The film itself is an asset of type `animation` whose `film` field holds t
 nothing is rendered to video. The browser performs it live with the same 3D figures the
 editor draws: Space plays and pauses, the arrow keys step between shots.
 
+**Sizes are real.** Every cast member has a `size` in stage units (a character's height,
+an object's longest side; an adult is 2) and the player rescales each asset to it, whatever
+size its recipe was drawn at. A script that leaves a size out is sent back, and so is a
+shot in which nothing moves.
+
+**The stage is built, not painted.** Each backdrop sets a sky that fades to the horizon,
+haze, a sun or moon that casts shadows, and textured ground or moving water. A shot can ask
+for set dressing the player builds itself (`hills`, `mountains`, `trees`, `palms`, `bushes`,
+`rocks`, `grass`, `houses`, `graves`, `fence`, `clouds`, `birds`, `sun`, `moon`, `stars`),
+for weather (`rain`, `snow`, `mist`, `fireflies`, `leaves`, `dust`, `bubbles`) and for a
+fade from dark. Cues have a start and an end inside the shot, eases that overshoot or
+bounce, and motions any object can have (`float`, `spin`, `sway`, `pulse`, `shake`, `hop`,
+`flicker`). The camera is never locked off.
+
 Without a connected model, the page offers the screenwriter's prompt to copy and a box to
 paste the answer into. Over HTTP: `GET /api/v1/films/prompt?idea=&seconds=`,
 `POST /api/v1/films?seconds=` with a script, and `POST /api/v1/llm/films` with
 `{"idea": "...", "seconds": 30}`.
+
+## Telemetry
+
+The server writes one JSON object per line to `data/logs/telemetry.jsonl` (it starts a new
+file at 16 MB and keeps one old one) and repeats each event on the tracing log. Events
+never hold the model key or a prompt's text, only sizes and counts.
+
+| Event | What it records |
+|---|---|
+| `server.start`, `process.sample` | memory now and at most, processor time, threads, the machine's cores, memory and load, and the data directory's size by part; sampled every minute |
+| `http.request` | method, path, status, milliseconds, request and response bytes for every API call |
+| `llm.call` | model, HTTP status, time to the first byte and in all, prompt and answer sizes, tokens in, out, thinking and cached as the service counted them (worked out from the text when it does not say), tokens a second, finish reason, rate-limit headers |
+| `film.create`, `film.rejected` | the idea, attempts with the issues that sent each one back, total tokens and time, what the film is made of, how many bytes it takes to store, and a budget for rendering it at four formats |
+| `film.play` | sent by the page: frames a second, time between frames, the page's own work per frame, draw calls, triangles, picture size, graphics card, page memory |
+| `film.render_measure` | sent by the page: the film drawn at 1920 x 1080 and run through the browser's video encoder, with the bytes it came to |
+
+`GET /api/v1/telemetry?limit=&kind=&asset=` returns the newest events with what the server
+is using right now; with `asset` naming a film it adds the film's statistics and render
+budget. The Film page shows all of it under **Telemetri**, and its "measure" button encodes
+every frame without saving anything, so the size of a rendered film is a measurement and
+not a guess.
 
 ## Import
 

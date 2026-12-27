@@ -5,7 +5,9 @@
 pub mod files;
 pub mod llm;
 pub mod sqlite;
+pub mod telemetry;
 
 pub use files::FsFiles;
 pub use llm::LlmGateway;
 pub use sqlite::SqliteStore;
+pub use telemetry::Telemetry;

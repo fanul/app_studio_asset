@@ -4,7 +4,7 @@
 //! the catalogue as text and answers with a recipe, which is checked like any upload.
 
 use crate::error::{AppError, AppResult};
-use crate::ports::{Change, Files, Store, TextModel};
+use crate::ports::{Change, Files, Store, TextModel, Usage};
 use crate::{Ctx, Saved, Studio, audit, new_id, now};
 use domain::manifest::AssetType;
 use domain::recipes::{self, Recipe};
@@ -41,6 +41,72 @@ pub struct Written {
     pub model: String,
     /// 1 when the first answer was accepted.
     pub attempts: u32,
+    /// Tokens over every attempt, and the time spent waiting for the model.
+    pub usage: Usage,
+    pub millis: u64,
+    pub calls: Vec<ModelCall>,
+}
+
+/// One round with the model: what was sent, what came back and what became of it.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct ModelCall {
+    pub attempt: u32,
+    pub millis: u64,
+    pub prompt_chars: usize,
+    pub answer_chars: usize,
+    pub usage: Usage,
+    /// `accepted`, `rejected` (the rules found issues) or `not_json`.
+    pub outcome: &'static str,
+    /// The codes of the issues that sent the answer back.
+    pub issues: Vec<String>,
+}
+
+/// Keeps the rounds of one conversation with a model.
+#[derive(Default)]
+pub(crate) struct Rounds {
+    calls: Vec<ModelCall>,
+}
+
+impl Rounds {
+    /// Asks the model once and notes what it cost; the outcome is filled in by `settle`.
+    pub(crate) async fn ask<M: TextModel>(&mut self, model: &M, prompt: &str) -> AppResult<String> {
+        let started = std::time::Instant::now();
+        let answer = model.complete(prompt).await?;
+        self.calls.push(ModelCall {
+            attempt: self.calls.len() as u32 + 1,
+            millis: started.elapsed().as_millis() as u64,
+            prompt_chars: prompt.chars().count(),
+            answer_chars: answer.text.chars().count(),
+            usage: answer.usage,
+            outcome: "accepted",
+            issues: Vec::new(),
+        });
+        Ok(answer.text)
+    }
+
+    /// Records why the last answer was sent back.
+    pub(crate) fn rejected(&mut self, issues: &[domain::validation::Issue]) {
+        if let Some(call) = self.calls.last_mut() {
+            let not_json = issues.iter().any(|issue| issue.code == "recipe_not_json");
+            call.outcome = if not_json { "not_json" } else { "rejected" };
+            call.issues = issues.iter().map(|issue| issue.code.to_string()).collect();
+        }
+    }
+
+    pub(crate) fn written<M: TextModel>(self, saved: Saved, model: &M) -> Written {
+        let mut usage = Usage::default();
+        for call in &self.calls {
+            usage.add(&call.usage);
+        }
+        Written {
+            saved,
+            model: model.name().to_string(),
+            attempts: self.calls.len() as u32,
+            usage,
+            millis: self.calls.iter().map(|call| call.millis).sum(),
+            calls: self.calls,
+        }
+    }
 }
 
 impl<S: Store, F: Files> Studio<S, F> {
@@ -59,8 +125,9 @@ impl<S: Store, F: Files> Studio<S, F> {
         let first = prompt(brief, asset_type)?;
         let mut ask = first.clone();
         let mut issues = Vec::new();
-        for attempt in 1..=MAX_MODEL_ATTEMPTS {
-            let answer = model.complete(&ask).await?;
+        let mut rounds = Rounds::default();
+        for _ in 1..=MAX_MODEL_ATTEMPTS {
+            let answer = rounds.ask(model, &ask).await?;
             issues = match recipes::parse(&answer) {
                 None => vec![domain::validation::Issue {
                     code: "recipe_not_json",
@@ -75,15 +142,12 @@ impl<S: Store, F: Files> Studio<S, F> {
                     let found = recipes::check(&recipe);
                     if !blocks_release(&found) {
                         let saved = self.create_from_recipe(ctx, recipe).await?;
-                        return Ok(Written {
-                            saved,
-                            model: model.name().to_string(),
-                            attempts: attempt,
-                        });
+                        return Ok(rounds.written(saved, model));
                     }
                     found
                 }
             };
+            rounds.rejected(&issues);
             let listed = if issues.iter().any(|issue| issue.code == "recipe_not_json") {
                 &[][..]
             } else {

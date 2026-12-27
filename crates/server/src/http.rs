@@ -20,7 +20,7 @@ use domain::generation::{GenerateRequest, components_for};
 use domain::manifest::{Asset, AssetType, RelationKind, SCHEMA_VERSION, Source, Status, View};
 use domain::stage::Stage;
 use infrastructure::llm::LlmChange;
-use infrastructure::{FsFiles, LlmGateway, SqliteStore};
+use infrastructure::{FsFiles, LlmGateway, SqliteStore, Telemetry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -150,6 +150,11 @@ async fn request_context(mut request: Request, next: Next) -> Response {
     }
 
     let path = request.uri().path().to_string();
+    let method = request.method().to_string();
+    let telemetry = request.extensions().get::<Arc<Telemetry>>().cloned();
+    let request_bytes = header_text(&request, header::CONTENT_LENGTH)
+        .and_then(|length| length.parse::<u64>().ok())
+        .unwrap_or(0);
     let span = tracing::info_span!("request", method = %request.method(), path = %path, correlation_id = %correlation_id);
     request.extensions_mut().insert(Ctx {
         correlation_id: correlation_id.clone(),
@@ -167,6 +172,26 @@ async fn request_context(mut request: Request, next: Next) -> Response {
             tracing::debug!(status, elapsed_ms, "request completed");
         }
     });
+    // Every API call is counted, except the telemetry endpoint reading or feeding the
+    // log itself, which would only fill it with its own echo.
+    if let Some(telemetry) = telemetry
+        && path.starts_with("/api/")
+        && !path.ends_with("/telemetry")
+    {
+        let response_bytes = axum::body::HttpBody::size_hint(response.body()).exact();
+        telemetry.record(
+            "http.request",
+            json!({
+                "trace": correlation_id,
+                "method": method,
+                "path": path,
+                "status": status,
+                "millis": elapsed_ms,
+                "request_bytes": request_bytes,
+                "response_bytes": response_bytes,
+            }),
+        );
+    }
 
     let headers = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(&correlation_id) {
@@ -186,7 +211,7 @@ async fn request_context(mut request: Request, next: Next) -> Response {
     response
 }
 
-pub fn router(app: App, llm: Arc<LlmGateway>) -> Router {
+pub fn router(app: App, llm: Arc<LlmGateway>, telemetry: Arc<Telemetry>) -> Router {
     let api = Router::new()
         .route("/meta", get(meta))
         .route("/assets", get(list_assets).post(create_asset))
@@ -218,6 +243,7 @@ pub fn router(app: App, llm: Arc<LlmGateway>) -> Router {
         .route("/films", post(create_film))
         .route("/films/prompt", get(film_prompt))
         .route("/llm/films", post(llm_film))
+        .route("/telemetry", get(telemetry_recent).post(telemetry_report))
         .route("/recipes", post(create_from_recipe))
         .route("/recipes/prompt", get(recipe_prompt))
         .route("/assets/{id}/recipe", get(recipe_of))
@@ -251,6 +277,7 @@ pub fn router(app: App, llm: Arc<LlmGateway>) -> Router {
         .layer(Extension(llm))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn(request_context))
+        .layer(Extension(telemetry))
         .with_state(app)
 }
 
@@ -467,28 +494,162 @@ async fn create_film(
 async fn llm_film(
     State(app): State<App>,
     Extension(llm): Extension<Arc<LlmGateway>>,
+    Extension(telemetry): Extension<Arc<Telemetry>>,
     Extension(ctx): Extension<Ctx>,
     Json(request): Json<FilmParams>,
 ) -> Result<Response, ApiError> {
     let model = llm
         .model(request.model.as_deref())
-        .map_err(AppError::from)?;
+        .map_err(AppError::from)?
+        .observed(telemetry.clone(), &ctx.correlation_id, "film");
     let started = Instant::now();
     let written = app
         .create_film_with_model(&ctx, &model, &request.idea, request.seconds)
         .await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
+    let asked = json!({
+        "trace": ctx.correlation_id,
+        "idea": request.idea.trim().chars().take(160).collect::<String>(),
+        "idea_chars": request.idea.trim().chars().count(),
+        "target_seconds": request.seconds,
+        "elapsed_ms": elapsed_ms,
+    });
     match &written {
         Ok(done) => {
-            tracing::info!(model = %done.model, attempts = done.attempts, elapsed_ms, "a model wrote a film")
+            tracing::info!(model = %done.model, attempts = done.attempts, elapsed_ms, "a model wrote a film");
+            telemetry.record("film.create", film_event(asked, done, &telemetry));
         }
-        Err(error) => tracing::warn!(
-            code = error.code(),
-            elapsed_ms,
-            "a model could not write a film"
-        ),
+        Err(error) => {
+            tracing::warn!(
+                code = error.code(),
+                elapsed_ms,
+                "a model could not write a film"
+            );
+            let mut event = asked;
+            event["ok"] = json!(false);
+            event["error"] = json!(error.code());
+            if let AppError::Validation(issues) = error {
+                event["issues"] = json!(issues.iter().map(|issue| issue.code).collect::<Vec<_>>());
+            }
+            telemetry.record("film.rejected", event);
+        }
     }
     Ok((StatusCode::CREATED, Json(written?)).into_response())
+}
+
+/// Everything worth knowing about a film a model just wrote: what it cost to write,
+/// what it is made of, how much it takes to store and how large it would be rendered.
+fn film_event(
+    mut event: Value,
+    done: &application::recipes::Written,
+    telemetry: &Telemetry,
+) -> Value {
+    let asset = &done.saved.asset;
+    let model_ms = done.millis.max(1);
+    event["ok"] = json!(true);
+    event["asset_id"] = json!(asset.id);
+    event["slug"] = json!(asset.slug);
+    event["title"] = json!(asset.name);
+    event["model"] = json!(done.model);
+    event["attempts"] = json!(done.attempts);
+    event["usage"] = json!(done.usage);
+    event["model_ms"] = json!(done.millis);
+    event["tokens_per_second"] =
+        json!((done.usage.completion_tokens as f64 * 10_000.0 / model_ms as f64).round() / 10.0);
+    event["calls"] = json!(done.calls);
+    event["manifest_bytes"] = json!(
+        serde_json::to_vec(asset)
+            .map(|bytes| bytes.len())
+            .unwrap_or(0)
+    );
+    if let Some(film) = &asset.film {
+        let stats = domain::film::stats(film);
+        event["render"] = json!(domain::film::render_estimates(stats.seconds));
+        event["film"] = json!(stats);
+    }
+    event["resources"] = telemetry.resources();
+    event
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct TelemetryQuery {
+    limit: Option<usize>,
+    /// Keeps events whose kind starts with this, for example `film.`.
+    kind: Option<String>,
+    /// Keeps events about this asset.
+    asset: Option<String>,
+}
+
+/// The newest telemetry events, with what the server is using right now.
+async fn telemetry_recent(
+    State(app): State<App>,
+    Extension(telemetry): Extension<Arc<Telemetry>>,
+    Query(query): Query<TelemetryQuery>,
+) -> Json<Value> {
+    let limit = query.limit.unwrap_or(200).clamp(1, 1000);
+    let events = telemetry.recent(limit, query.kind.as_deref(), query.asset.as_deref());
+    let mut seen = json!({
+        "path": telemetry.path().display().to_string(),
+        "resources": telemetry.resources(),
+        "events": events,
+    });
+    // Asked about a film, the answer also says what it is made of, what it takes to
+    // store and how large it would be rendered, whether or not the log saw it made.
+    if let Some(id) = &query.asset
+        && let Ok(saved) = app.get(id).await
+        && let Some(film) = &saved.asset.film
+    {
+        let stats = domain::film::stats(film);
+        seen["render"] = json!(domain::film::render_estimates(stats.seconds));
+        seen["film"] = json!(stats);
+        seen["manifest_bytes"] = json!(
+            serde_json::to_vec(&saved.asset)
+                .map(|bytes| bytes.len())
+                .unwrap_or(0)
+        );
+    }
+    Json(seen)
+}
+
+/// What the page may report: how a film played and how large it measured when encoded.
+const CLIENT_EVENTS: [&str; 3] = ["film.play", "film.render_measure", "client.error"];
+const MAX_CLIENT_EVENT_BYTES: usize = 16 * 1024;
+
+#[derive(Deserialize)]
+struct ClientEvent {
+    kind: String,
+    #[serde(default)]
+    asset_id: String,
+    #[serde(default)]
+    data: serde_json::Map<String, Value>,
+}
+
+async fn telemetry_report(
+    Extension(telemetry): Extension<Arc<Telemetry>>,
+    Json(report): Json<ClientEvent>,
+) -> Result<StatusCode, ApiError> {
+    let size = serde_json::to_vec(&report.data)
+        .map(|bytes| bytes.len())
+        .unwrap_or(usize::MAX);
+    if !CLIENT_EVENTS.contains(&report.kind.as_str())
+        || size > MAX_CLIENT_EVENT_BYTES
+        || report.asset_id.len() > 64
+    {
+        return Err(
+            AppError::Invalid("not a telemetry event the page may send".to_string()).into(),
+        );
+    }
+    let mut event = report.data;
+    // The page cannot overwrite what the server stamps.
+    event.remove("ts");
+    event.remove("kind");
+    event.insert("source".into(), json!("page"));
+    if !report.asset_id.is_empty() {
+        event.insert("asset_id".into(), json!(report.asset_id));
+    }
+    telemetry.record(&report.kind, Value::Object(event));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The connection to the language model, without its key.
@@ -524,6 +685,7 @@ struct ModelBrief {
 async fn llm_recipe(
     State(app): State<App>,
     Extension(llm): Extension<Arc<LlmGateway>>,
+    Extension(telemetry): Extension<Arc<Telemetry>>,
     Extension(ctx): Extension<Ctx>,
     Json(request): Json<ModelBrief>,
 ) -> Result<Response, ApiError> {
@@ -534,7 +696,8 @@ async fn llm_recipe(
     };
     let model = llm
         .model(request.model.as_deref())
-        .map_err(AppError::from)?;
+        .map_err(AppError::from)?
+        .observed(telemetry.clone(), &ctx.correlation_id, "recipe");
     let started = Instant::now();
     let written = app
         .create_with_model(&ctx, &model, &request.brief, kind)
@@ -542,7 +705,21 @@ async fn llm_recipe(
     let elapsed_ms = started.elapsed().as_millis() as u64;
     match &written {
         Ok(done) => {
-            tracing::info!(model = %done.model, attempts = done.attempts, elapsed_ms, "a model wrote an asset")
+            tracing::info!(model = %done.model, attempts = done.attempts, elapsed_ms, "a model wrote an asset");
+            telemetry.record(
+                "recipe.create",
+                json!({
+                    "trace": ctx.correlation_id,
+                    "asset_id": done.saved.asset.id,
+                    "asset_type": kind,
+                    "model": done.model,
+                    "attempts": done.attempts,
+                    "usage": done.usage,
+                    "model_ms": done.millis,
+                    "elapsed_ms": elapsed_ms,
+                    "calls": done.calls,
+                }),
+            );
         }
         Err(error) => tracing::warn!(
             code = error.code(),

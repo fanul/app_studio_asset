@@ -1,7 +1,8 @@
 // Films: the page where an idea becomes a script and the script plays as a silent
 // film, performed by the library's own figures and objects. Two parts live here: the
 // player, which only knows a film and the subjects that act in it, and the page around
-// it (idea form, script, cast, saved films).
+// it (idea form, script, cast, telemetry, saved films). The world the film plays in is
+// in film-stage.js.
 
 import * as THREE from '../vendor/three/three.module.js';
 import { h, add, clear, $, uid } from './dom.js';
@@ -10,56 +11,89 @@ import { t } from './i18n.js';
 import { api } from './api.js';
 import { state, on, emit, run, refreshLibrary } from './store.js';
 import { toast, toastError, confirmDialog } from './dialogs.js';
-import { buildFigure, buildModel, poseOf, movePose } from './figure.js';
-import { addLights, place } from './studio.js';
+import { buildFigure, buildModel, poseOf, mixPose, movePose } from './figure.js';
+import { place } from './studio.js';
+import { FilmWorld } from './film-stage.js';
 import { wardrobe, subjectOf, assetArt } from './wardrobe.js';
 import { play as sound } from './sound.js';
 
 const DEG = Math.PI / 180;
+const TAU = Math.PI * 2;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// What each backdrop looks like: the sky behind everything and the ground underfoot.
-const BACKDROPS = {
-  day: { sky: '#BFE3F5', ground: '#9CCB86' },
-  field: { sky: '#CDE9F7', ground: '#8FC46B' },
-  dusk: { sky: '#F6C9A0', ground: '#B58A5F' },
-  night: { sky: '#232842', ground: '#2F3A4F' },
-  sea: { sky: '#BFE3F5', ground: '#4B9CC4' },
-  sky: { sky: '#8FCBEA', ground: null },
-  indoor: { sky: '#F3ECD8', ground: '#D9C8A6' },
-};
 // How far back the camera stands for each framing.
-const FRAMES = { wide: 15, medium: 9, close: 5 };
+const FRAMES = { wide: 13, medium: 9, close: 5 };
+// How much of the picture's height a line of text takes from the bottom: the camera
+// aims that much lower, so the action sits above the words instead of behind them.
+const CAPTION_ROOM = 0.085;
+// The height of the picture at distance 1, for the camera's field of view.
+const VIEW_HEIGHT = 2 * Math.tan(16 * (Math.PI / 180));
 const EASES = {
   linear: (p) => p,
   in: (p) => p * p,
   out: (p) => 1 - (1 - p) ** 2,
   in_out: (p) => (p < 0.5 ? 2 * p * p : 1 - ((-2 * p + 2) ** 2) / 2),
+  // Goes a little past the end and settles back: how things pop into place.
+  back: (p) => 1 + 2.70158 * (p - 1) ** 3 + 1.70158 * (p - 1) ** 2,
+  bounce: (p) => {
+    const [n, d] = [7.5625, 2.75];
+    if (p < 1 / d) return n * p * p;
+    if (p < 2 / d) return n * (p - 1.5 / d) ** 2 + 0.75;
+    if (p < 2.5 / d) return n * (p - 2.25 / d) ** 2 + 0.9375;
+    return n * (p - 2.625 / d) ** 2 + 0.984375;
+  },
 };
+// Motions that move the whole thing rather than its limbs, so anything can have them.
+const WHOLE_BODY = new Set(['float', 'spin', 'sway', 'pulse', 'shake', 'hop', 'flicker']);
+const FADE_SECONDS = 0.35;
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
 const lerp = (a, b, p) => a + (b - a) * p;
+const smooth = (p) => p * p * (3 - 2 * p);
 /** A fixed pseudo-random number in 0..1 for a copy: the same film always looks the same. */
 const scatter = (index, salt) => { const x = Math.sin(index * 127.1 + salt * 311.7) * 43758.5453; return x - Math.floor(x); };
+/** Hands control back to the browser without waiting for a timer, which a hidden tab slows to a crawl. */
+const breathe = () => new Promise((resolve) => { const channel = new MessageChannel(); channel.port1.onmessage = resolve; channel.port2.postMessage(0); });
+/** The size in bytes of what a data URL holds. */
+const dataBytes = (url) => Math.round((url.length - url.indexOf(',') - 1) * 0.75);
+
+/** An encoder this browser has, preferring constant quality so the size reflects the picture. */
+async function pickEncoder(width, height, fps) {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
+  const bitrate = 8_000_000;
+  for (const [codec, label, key, quantizer] of [['avc1.640028', 'H.264', 'avc', 28], ['avc1.42E028', 'H.264', 'avc', 28], ['vp09.00.40.08', 'VP9', 'vp9', 34], ['vp8', 'VP8', null, 0]]) {
+    for (const mode of key ? ['quantizer', 'variable'] : ['variable']) {
+      const config = { codec, width, height, framerate: fps, bitrateMode: mode, latencyMode: 'quality', ...(mode === 'variable' ? { bitrate } : {}) };
+      try {
+        if ((await VideoEncoder.isConfigSupported(config)).supported) {
+          const fixed = mode === 'quantizer';
+          return { config, label, codec, mode, quantizer: fixed ? quantizer : null, bitrate: fixed ? null : bitrate, frame: fixed ? { [key]: { quantizer } } : {} };
+        }
+      } catch { /* this browser does not know the configuration: try the next */ }
+    }
+  }
+  return null;
+}
 
 /* ---------- player ---------- */
 
 export class FilmPlayer {
-  constructor(host, { onTime }) {
+  constructor(host, { onTime, onStop }) {
     this.host = host;
     this.onTime = onTime;
+    this.onStop = onStop || (() => {});
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.canvas = this.renderer.domElement;
     this.canvas.className = 'film-canvas';
     this.canvas.setAttribute('aria-hidden', 'true');
-    host.prepend(this.canvas);
+    // The dark sheet a fade pulls over the picture.
+    this.shade = h('div', { class: 'film-shade', 'aria-hidden': 'true' });
+    host.prepend(this.canvas, this.shade);
     this.scene = new THREE.Scene();
-    addLights(this.scene);
-    this.camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.1, 200);
-    this.groundMaterial = new THREE.MeshStandardMaterial({ color: '#9CCB86', roughness: 1 });
-    this.ground = new THREE.Mesh(new THREE.CircleGeometry(70, 48), this.groundMaterial);
-    this.ground.rotation.x = -Math.PI / 2;
-    this.scene.add(this.ground);
+    this.world = new FilmWorld(this.scene);
+    this.camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.1, 700);
     this.actors = new Map();
     this.film = null;
     this.starts = [];
@@ -67,7 +101,10 @@ export class FilmPlayer {
     this.time = 0;
     this.playing = false;
     this.last = 0;
-    this.observer = new ResizeObserver(() => this.resize());
+    this.frames = [];
+    this.work = [];
+    this.built = { ms: 0, actors: 0 };
+    this.observer = new ResizeObserver(() => { if (!this.measuring) this.resize(); });
     this.observer.observe(host);
     this.resize();
   }
@@ -75,6 +112,7 @@ export class FilmPlayer {
   resize() {
     const width = Math.max(1, this.host.clientWidth);
     const height = Math.max(1, this.host.clientHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -83,40 +121,72 @@ export class FilmPlayer {
 
   /** Loads a film. `subjects` maps each cast id to what plays it (`subjectOf` an asset). */
   load(film, subjects, catalog) {
-    for (const actor of this.actors.values()) { this.scene.remove(actor.figure.root); actor.figure.dispose(); }
+    for (const actor of this.actors.values()) { this.scene.remove(actor.root); actor.dispose(); }
     this.actors.clear();
     this.film = film;
     this.subjects = subjects;
     this.catalog = catalog;
+    this.limbMotions = new Set((catalog?.motions || []).map((motion) => motion.id));
+    this.sizes = new Map((film?.cast || []).map((member) => [member.id, member.size || 0]));
     this.starts = [];
     this.duration = 0;
     for (const shot of film?.shots || []) { this.starts.push(this.duration); this.duration += shot.seconds; }
+    // Everyone is built before the first frame, so nothing hitches when a shot starts.
+    const started = performance.now();
+    for (const shot of film?.shots || []) this.eachPerformer(shot, (cue, nth, copy) => this.actor(cue.cast, cue.expression, `${nth}:${copy}`));
+    this.built = { ms: Math.round(performance.now() - started), actors: this.actors.size };
+    this.frames = [];
     this.pause();
     this.seek(0);
   }
 
-  /** One performer of a cast member; built on first use and kept for the rest of the film. */
+  eachPerformer(shot, visit) {
+    const seen = new Map();
+    for (const cue of shot.cues) {
+      const nth = seen.get(cue.cast) || 0;
+      seen.set(cue.cast, nth + 1);
+      for (let copy = 0; copy < Math.max(1, cue.copies || 1); copy += 1) visit(cue, nth, copy);
+    }
+  }
+
+  /** One performer of a cast member, brought to the size the film gives it. */
   actor(cast, expression, slot) {
     const key = `${cast}|${expression}|${slot}`;
     let actor = this.actors.get(key);
     if (actor) return actor;
     const subject = this.subjects.get(cast);
     if (!subject) return null;
-    let figure;
+    const size = this.sizes.get(cast) || 0;
+    const root = new THREE.Group();
+    const fitted = new THREE.Group();
+    root.add(fitted);
+    let figure = null;
+    let tall;
+    let dispose;
     if (subject.look) {
       figure = buildFigure({ ...subject.look, expression: expression || subject.look.expression }, this.catalog, { held: subject.held });
+      // A figure is drawn two units tall; its size is its height.
+      fitted.scale.setScalar(size ? size / 2 : 1);
+      fitted.add(figure.root);
+      tall = size || 2;
+      dispose = figure.dispose;
     } else {
-      // A cue places an object by the middle of its base, wherever its own pieces were
-      // drawn: a cloud modelled two units up still sits exactly where the script puts it.
+      // An object is placed by the middle of its base and scaled so its longest side is
+      // its size, whatever size and place its own pieces were drawn at.
       const built = buildModel(subject.model);
+      const drawn = built.bounds.getSize(new THREE.Vector3());
       const centre = built.bounds.getCenter(new THREE.Vector3());
+      const fit = size ? size / (Math.max(drawn.x, drawn.y, drawn.z) || 1) : 1;
       built.root.position.set(-centre.x, -built.bounds.min.y, -centre.z);
-      const holder = new THREE.Group();
-      holder.add(built.root);
-      figure = { root: holder, pose() {}, dispose: built.dispose };
+      fitted.scale.setScalar(fit);
+      fitted.add(built.root);
+      tall = drawn.y * fit;
+      dispose = built.dispose;
     }
-    actor = { figure, look: subject.look || null };
-    this.scene.add(figure.root);
+    root.traverse((node) => { if (node.isMesh) node.castShadow = true; });
+    root.visible = false;
+    actor = { root, figure, look: subject.look || null, tall: Math.max(0.05, tall), dispose };
+    this.scene.add(root);
     this.actors.set(key, actor);
     return actor;
   }
@@ -127,56 +197,112 @@ export class FilmPlayer {
     return index;
   }
 
-  draw() {
-    const film = this.film;
-    for (const actor of this.actors.values()) actor.figure.root.visible = false;
-    if (!film?.shots.length) { this.renderer.setClearColor('#F3ECD8'); this.ground.visible = false; this.renderer.render(this.scene, this.camera); return; }
-    const index = this.shotAt(this.time);
-    const shot = film.shots[index];
-    const progress = clamp01((this.time - this.starts[index]) / shot.seconds);
+  /** How dark the picture is at `time`: the film opens from dark, and so does a shot that fades in. */
+  darkness(time) {
+    let dark = 1 - clamp01(time / FADE_SECONDS);
+    this.film.shots.forEach((shot, index) => {
+      if (index && shot.transition === 'fade') dark = Math.max(dark, 1 - clamp01(Math.abs(time - this.starts[index]) / FADE_SECONDS));
+    });
+    return dark;
+  }
 
-    const backdrop = BACKDROPS[shot.backdrop] || BACKDROPS.day;
-    this.renderer.setClearColor(backdrop.sky);
-    this.ground.visible = !!backdrop.ground;
-    if (backdrop.ground) this.groundMaterial.color.set(backdrop.ground);
+  performCue(shot, cue, nth, copy, progress) {
+    const actor = this.actor(cue.cast, cue.expression, `${nth}:${copy}`);
+    if (!actor) return;
+    const copies = Math.max(1, cue.copies || 1);
+    const to = cue.to || cue.from;
+    const start = clamp01(cue.start || 0);
+    const end = cue.end > start ? Math.min(1, cue.end) : 1;
+    const window = clamp01((progress - start) / (end - start));
+    // Copies set off one after another, so a dozen drops read as a stream, not a block.
+    const own = copies > 1 ? clamp01(window * 1.5 - scatter(copy, 1) * 0.5) : window;
+    const ease = EASES[cue.ease] || EASES.in_out;
+    const p = ease(own);
+    const phase = scatter(copy + nth * 31, 9) * TAU;
+    const offset = copies > 1 ? cue.spread.map((reach, axis) => (scatter(copy, axis + 2) - 0.5) * 2 * reach) : [0, 0, 0];
+    const at = [0, 1, 2].map((axis) => lerp(cue.from.at[axis], to.at[axis], p) + offset[axis]);
+    // Something that appears pops a little past its size and settles, unless the script chose an ease.
+    const grows = to.scale > cue.from.scale && cue.from.scale < 0.05 && !cue.ease;
+    let scale = lerp(cue.from.scale, to.scale, grows ? EASES.back(own) : p);
+    let [stretchY, stretchXZ] = [1, 1];
+    let [turn, lean] = [cue.turn || 0, 0];
+    const tall = actor.tall;
+    const time = this.time;
+    const travel = Math.hypot(to.at[0] - cue.from.at[0], to.at[2] - cue.from.at[2]);
+    const moving = own > 0 && own < 1;
 
-    const seen = new Map();
-    for (const cue of shot.cues) {
-      const nth = seen.get(cue.cast) || 0;
-      seen.set(cue.cast, nth + 1);
-      const copies = Math.max(1, cue.copies || 1);
-      const to = cue.to || cue.from;
-      const ease = EASES[cue.ease] || EASES.in_out;
-      const travel = Math.hypot(to.at[0] - cue.from.at[0], to.at[2] - cue.from.at[2]);
-      for (let copy = 0; copy < copies; copy += 1) {
-        const actor = this.actor(cue.cast, cue.expression, `${nth}:${copy}`);
-        if (!actor) continue;
-        // Copies set off one after another, so a dozen drops read as a stream, not a block.
-        const own = copies > 1 ? clamp01(progress * 1.5 - scatter(copy, 1) * 0.5) : progress;
-        const p = ease(own);
-        const offset = copies > 1 ? cue.spread.map((reach, axis) => (scatter(copy, axis + 2) - 0.5) * 2 * reach) : [0, 0, 0];
-        const root = actor.figure.root;
-        root.position.set(lerp(cue.from.at[0], to.at[0], p) + offset[0], lerp(cue.from.at[1], to.at[1], p) + offset[1], lerp(cue.from.at[2], to.at[2], p) + offset[2]);
-        const scale = lerp(cue.from.scale, to.scale, p);
-        root.scale.setScalar(Math.max(scale, 0.0001));
-        root.visible = scale > 0.01;
-        let turn = cue.turn || 0;
-        if (actor.look) {
-          const walking = travel > 0.4 && own > 0 && own < 1;
-          // Someone crossing the stage faces where they are going unless the script says otherwise.
-          if (walking && !cue.turn && Math.abs(to.at[0] - cue.from.at[0]) > 0.4) turn = to.at[0] > cue.from.at[0] ? 65 : -65;
-          const base = poseOf(cue.pose || actor.look.pose || 'idle');
-          actor.figure.pose(movePose(base, cue.motion || (walking ? 'walk' : 'breathe'), this.time + copy * 0.37));
-        }
-        root.rotation.y = turn * DEG;
+    if (actor.look) {
+      const limbs = this.limbMotions.has(cue.motion) ? cue.motion : '';
+      const hops = limbs === 'hop';
+      const rest = poseOf(cue.pose || actor.look.pose || 'idle');
+      const alive = movePose(rest, limbs || 'breathe', time + phase);
+      const walking = travel > 0.4 && moving;
+      // Seconds since it arrived, for easing out of the walk into its pose.
+      const arrived = travel > 0.4 && own >= 1 ? smooth(clamp01(((progress - end) * shot.seconds) / 0.3)) : 1;
+      const stride = cue.pose === 'run' ? 'run' : 'walk';
+      let pose = alive;
+      if (walking && hops) pose = movePose(rest, 'hop', time + phase);
+      else if (walking) pose = movePose(poseOf(stride), 'walk', (time + phase) * (stride === 'run' ? 1.6 : 1));
+      else if (arrived < 1 && !hops) pose = mixPose(poseOf(stride), alive, arrived);
+      actor.figure.pose(pose);
+      // Someone crossing the stage faces where they are going, then turns to the script's facing.
+      const sideways = to.at[0] - cue.from.at[0];
+      if (!cue.turn && Math.abs(sideways) > 0.4 && (walking || arrived < 1)) turn = (sideways > 0 ? 65 : -65) * (walking ? 1 : 1 - arrived);
+      // Nobody stands perfectly still.
+      if (!walking) turn += 2.5 * Math.sin(time * 0.6 + phase);
+    } else if (moving) {
+      // Something moving fast up or down stretches along its path and keeps its volume.
+      const ahead = ease(clamp01(own + 0.02));
+      const speed = Math.abs((to.at[1] - cue.from.at[1]) * (ahead - p)) / (0.02 * shot.seconds * (end - start));
+      stretchY = 1 + Math.min(0.22, speed / (tall * 9 + 1));
+      stretchXZ = 1 / Math.sqrt(stretchY);
+    }
+
+    if (WHOLE_BODY.has(cue.motion) && !(actor.look && this.limbMotions.has(cue.motion))) {
+      const beat = time + phase;
+      if (cue.motion === 'float') { at[1] += 0.07 * tall * Math.sin(beat * 1.7); lean = 0.04 * Math.sin(beat * 1.1); }
+      else if (cue.motion === 'spin') turn += (beat * 80) % 360;
+      else if (cue.motion === 'sway') lean = 0.09 * Math.sin(beat * 1.5);
+      else if (cue.motion === 'pulse') scale *= 1 + 0.07 * Math.sin(beat * 3.2);
+      else if (cue.motion === 'shake') { at[0] += 0.02 * tall * Math.sin(beat * 41); lean = 0.03 * Math.sin(beat * 37); }
+      else if (cue.motion === 'flicker') { scale *= 1 + 0.06 * Math.sin(beat * 17) + 0.04 * Math.sin(beat * 29); lean = 0.03 * Math.sin(beat * 23); }
+      else if (cue.motion === 'hop') {
+        // Up and down on a bounce, squashing as it lands.
+        const up = Math.abs(Math.sin((beat * Math.PI) / 0.7));
+        at[1] += 0.3 * tall * up;
+        stretchY *= 0.9 + 0.2 * up;
+        stretchXZ = 1 / Math.sqrt(stretchY);
       }
     }
+
+    const root = actor.root;
+    root.position.set(at[0], at[1], at[2]);
+    root.scale.set(Math.max(scale * stretchXZ, 0.0001), Math.max(scale * stretchY, 0.0001), Math.max(scale * stretchXZ, 0.0001));
+    root.rotation.set(0, turn * DEG, lean);
+    root.visible = scale > 0.01;
+  }
+
+  draw() {
+    const film = this.film;
+    for (const actor of this.actors.values()) actor.root.visible = false;
+    const index = film?.shots.length ? this.shotAt(this.time) : -1;
+    const shot = index < 0 ? { backdrop: 'day', cues: [], seconds: 1 } : film.shots[index];
+    const progress = index < 0 ? 0 : clamp01((this.time - this.starts[index]) / shot.seconds);
+    this.world.show(shot);
+    this.eachPerformer(shot, (cue, nth, copy) => this.performCue(shot, cue, nth, copy, progress));
 
     const camera = shot.camera || {};
     const target = camera.at || [0, 1.5, 0];
     const end = camera.to || target;
     const drift = EASES.in_out(progress);
-    place(this.camera, target.map((value, axis) => lerp(value, end[axis], drift)), FRAMES[camera.frame] || FRAMES.wide, camera.angle || 0, 7);
+    // The camera is never locked off: it eases in a little and swings a degree or two.
+    const distance = (FRAMES[camera.frame] || FRAMES.wide) * (camera.to ? 1 : 1 - 0.06 * progress);
+    const swing = (camera.angle || 0) + 1.6 * Math.sin(this.time * 0.35 + index);
+    const aim = target.map((value, axis) => lerp(value, end[axis], drift));
+    if (shot.caption) aim[1] -= distance * VIEW_HEIGHT * CAPTION_ROOM;
+    place(this.camera, aim, distance, swing, 7 + 0.5 * Math.sin(this.time * 0.27));
+    this.world.tick(this.time, this.camera);
+    this.shade.style.setProperty('opacity', index < 0 ? '0' : this.darkness(this.time).toFixed(3));
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -187,28 +313,173 @@ export class FilmPlayer {
   }
 
   play() {
-    if (!this.film || this.playing) return;
+    if (!this.film || this.playing || this.measuring) return;
     if (this.time >= this.duration - 0.01) this.time = 0;
     this.playing = true;
     this.last = 0;
+    this.frames = [];
+    this.work = [];
     requestAnimationFrame((now) => this.frame(now));
     this.onTime(this.time, true);
   }
 
   pause() {
+    const was = this.playing;
     this.playing = false;
     this.onTime?.(this.time, false);
+    if (was) this.onStop(this.stats());
   }
 
   frame(now) {
     if (!this.playing) return;
     const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
+    if (this.last && this.frames.length < 20000) this.frames.push(now - this.last);
     this.last = now;
     this.time = Math.min(this.duration, this.time + dt);
+    const began = performance.now();
     this.draw();
-    if (this.time >= this.duration) this.playing = false;
+    if (this.work.length < 20000) this.work.push(performance.now() - began);
+    if (this.time >= this.duration) { this.playing = false; this.onStop(this.stats()); }
     this.onTime(this.time, this.playing);
     if (this.playing) requestAnimationFrame((next) => this.frame(next));
+  }
+
+  /** How the last stretch of playback went, and what it took to draw one frame. */
+  stats() {
+    const times = [...this.frames].sort((a, b) => a - b);
+    const total = times.reduce((sum, ms) => sum + ms, 0);
+    const round = (value) => Math.round(value * 10) / 10;
+    const work = [...this.work].sort((a, b) => a - b);
+    const info = this.renderer.info;
+    const gl = this.renderer.getContext();
+    const names = gl.getExtension('WEBGL_debug_renderer_info');
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const heap = performance.memory;
+    return {
+      frames: times.length,
+      played_seconds: round(total / 1000),
+      fps: times.length ? round(1000 / (total / times.length)) : 0,
+      frame_ms_average: times.length ? round(total / times.length) : 0,
+      frame_ms_p95: times.length ? round(times[Math.floor(times.length * 0.95)]) : 0,
+      frame_ms_max: times.length ? round(times[times.length - 1]) : 0,
+      // The time this page spent preparing and submitting one frame. The gap between
+      // frames above also counts the browser's own pacing, which a side pane or a
+      // background tab slows down, so this is the truer measure of what the film costs.
+      draw_ms_average: work.length ? round(work.reduce((sum, ms) => sum + ms, 0) / work.length) : 0,
+      draw_ms_p95: work.length ? round(work[Math.floor(work.length * 0.95)]) : 0,
+      // Frames that took longer than one refresh at 30 a second.
+      slow_frames: times.filter((ms) => ms > 34).length,
+      draw_calls: info.render.calls,
+      triangles: info.render.triangles,
+      points: info.render.points,
+      lines: info.render.lines,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      shader_programs: info.programs?.length || 0,
+      actors: this.built.actors,
+      build_ms: this.built.ms,
+      canvas_width: size.x,
+      canvas_height: size.y,
+      pixel_ratio: this.renderer.getPixelRatio(),
+      shadow_map: this.world.sun.shadow.mapSize.x,
+      gpu: names ? String(gl.getParameter(names.UNMASKED_RENDERER_WEBGL)).slice(0, 120) : '',
+      js_heap_bytes: heap ? heap.usedJSHeapSize : null,
+      js_heap_limit_bytes: heap ? heap.jsHeapSizeLimit : null,
+      hidden: document.hidden,
+    };
+  }
+
+  /** Draws the shot's line of text onto a frame, where the page shows it. */
+  caption(pen, width, height) {
+    const text = this.film.shots[this.shotAt(this.time)]?.caption || '';
+    if (!text) return;
+    const size = Math.round(width * 0.0285);
+    pen.font = `600 ${size}px ${getComputedStyle(document.documentElement).getPropertyValue('--display') || 'sans-serif'}`;
+    const lines = [''];
+    for (const word of text.split(/\s+/)) {
+      const tried = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${word}` : word;
+      if (pen.measureText(tried).width > width * 0.84 && lines[lines.length - 1]) lines.push(word); else lines[lines.length - 1] = tried;
+    }
+    const wide = Math.max(...lines.map((line) => pen.measureText(line).width)) + size * 1.5;
+    const tall = lines.length * size * 1.25 + size * 0.6;
+    const top = height * 0.955 - tall;
+    pen.fillStyle = '#231d12';
+    pen.beginPath();
+    pen.roundRect((width - wide) / 2, top, wide, tall, size * 0.3);
+    pen.fill();
+    pen.fillStyle = '#fffbf0';
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    lines.forEach((line, row) => pen.fillText(line, width / 2, top + size * 0.3 + size * 1.25 * (row + 0.5)));
+  }
+
+  /**
+   * Draws every frame of the film at `width` x `height` and runs it through a video
+   * encoder, keeping nothing but the count of bytes: how large the film would be as a
+   * video file, measured rather than guessed. A few frames are also sized as stills.
+   */
+  async measureRender({ width = 1920, height = 1080, fps = 30, onProgress = () => {} } = {}) {
+    if (!this.film || this.measuring) return null;
+    this.pause();
+    this.measuring = true;
+    const keep = this.time;
+    const frames = Math.max(1, Math.round(this.duration * fps));
+    const result = { width, height, fps, frames, seconds: this.duration, stills: null, video: null, error: '' };
+    const sheet = document.createElement('canvas');
+    sheet.width = width;
+    sheet.height = height;
+    const pen = sheet.getContext('2d', { alpha: false });
+    const paintFrame = (index) => {
+      this.time = Math.min(this.duration - 0.0001, index / fps);
+      this.draw();
+      pen.drawImage(this.canvas, 0, 0, width, height);
+      const dark = this.darkness(this.time);
+      if (dark > 0) { pen.fillStyle = `rgba(0,0,0,${dark})`; pen.fillRect(0, 0, width, height); }
+      this.caption(pen, width, height);
+    };
+    try {
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(width, height, false);
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+
+      const samples = 6;
+      const stills = { png: 0, jpeg: 0, webp: 0 };
+      for (let sample = 0; sample < samples; sample += 1) {
+        paintFrame(Math.floor(((sample + 0.5) * frames) / samples));
+        for (const kind of Object.keys(stills)) stills[kind] += dataBytes(sheet.toDataURL(`image/${kind}`, 0.9));
+      }
+      result.stills = { samples, png_frame_bytes: Math.round(stills.png / samples), jpeg_frame_bytes: Math.round(stills.jpeg / samples), webp_frame_bytes: Math.round(stills.webp / samples), png_sequence_bytes: Math.round((stills.png / samples) * frames), jpeg_sequence_bytes: Math.round((stills.jpeg / samples) * frames) };
+      await breathe();
+
+      const chosen = await pickEncoder(width, height, fps);
+      if (chosen) {
+        let [bytes, chunks, keys, failed] = [0, 0, 0, null];
+        const encoder = new VideoEncoder({ output: (chunk) => { bytes += chunk.byteLength; chunks += 1; if (chunk.type === 'key') keys += 1; }, error: (error) => { failed = error; } });
+        encoder.configure(chosen.config);
+        const started = performance.now();
+        for (let index = 0; index < frames && !failed; index += 1) {
+          paintFrame(index);
+          const frame = new VideoFrame(sheet, { timestamp: Math.round((index * 1e6) / fps), duration: Math.round(1e6 / fps) });
+          encoder.encode(frame, { keyFrame: index % (fps * 2) === 0, ...chosen.frame });
+          frame.close();
+          if (encoder.encodeQueueSize > 6) await new Promise((resolve) => { encoder.addEventListener('dequeue', resolve, { once: true }); setTimeout(resolve, 2000); });
+          if (index % 30 === 0) { onProgress(index / frames); await breathe(); }
+        }
+        if (!failed) await encoder.flush();
+        if (encoder.state !== 'closed') encoder.close();
+        if (failed) throw failed;
+        const seconds = (performance.now() - started) / 1000;
+        result.video = { codec: chosen.label, codec_string: chosen.codec, mode: chosen.mode, quantizer: chosen.quantizer, target_bits_per_second: chosen.bitrate, bytes, chunks, key_frames: keys, bits_per_second: Math.round((bytes * 8) / this.duration), encode_seconds: Math.round(seconds * 10) / 10, speed: Math.round((this.duration / seconds) * 10) / 10 };
+      }
+    } catch (error) {
+      result.error = String(error?.message || error).slice(0, 200);
+    } finally {
+      this.measuring = false;
+      this.resize();
+      this.seek(keep);
+    }
+    return result;
   }
 }
 
@@ -229,7 +500,14 @@ function onTime(time, playing) {
   if (!film || !player) return;
   const index = player.shotAt(time);
   const caption = film.shots[index]?.caption || '';
-  if (live.caption && live.caption.textContent !== caption) { live.caption.textContent = caption; live.caption.hidden = !caption; }
+  if (live.caption && live.caption.textContent !== caption) {
+    live.caption.textContent = caption;
+    live.caption.hidden = !caption;
+    // A new line rises into place; the class is dropped on the next frame so the move is seen.
+    live.caption.classList.add('is-new');
+    void live.caption.offsetWidth;
+    live.caption.classList.remove('is-new');
+  }
   if (live.time) live.time.textContent = t('film.time', { now: clock(time), total: clock(player.duration) });
   if (live.fill) live.fill.style.setProperty('width', `${player.duration ? (time / player.duration) * 100 : 0}%`);
   if (live.toggle && live.toggle.dataset.playing !== String(playing)) {
@@ -242,6 +520,15 @@ function onTime(time, playing) {
     const current = at % film.shots.length === index;
     if (current) element.setAttribute('aria-current', 'true'); else element.removeAttribute('aria-current');
   });
+}
+
+/** Playback stopped: what it took goes to the telemetry log, if there was enough of it to say anything. */
+function onStop(stats) {
+  const asset = state.film.asset;
+  if (!asset || stats.frames < 30) return;
+  state.film.played = stats;
+  api.post('/telemetry', { kind: 'film.play', asset_id: asset.id, data: stats }).catch(() => {});
+  emit('film-panel');
 }
 
 /** The cast of the open film as subjects the player can build. */
@@ -260,7 +547,7 @@ function ensureScreen() {
   if (screen) return;
   live.caption = h('p', { class: 'film-caption', hidden: true });
   screen = h('div', { class: 'film-screen' }, live.caption);
-  try { player = new FilmPlayer(screen, { onTime }); } catch (error) { console.error(error); player = null; }
+  try { player = new FilmPlayer(screen, { onTime, onStop }); } catch (error) { console.error(error); player = null; }
 }
 
 function renderScreen() {
@@ -367,6 +654,104 @@ function script() {
   ];
 }
 
+const number = (value, digits = 0) => new Intl.NumberFormat(document.documentElement.lang || 'id', { maximumFractionDigits: digits }).format(value);
+function bytes(value) {
+  if (value == null) return '–';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let [amount, unit] = [value, 0];
+  while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit += 1; }
+  return `${number(amount, unit ? 1 : 0)} ${units[unit]}`;
+}
+const seconds = (ms) => t('telemetry.seconds', { n: number(ms / 1000, 1) });
+const facts = (rows) => h('dl', { class: 'facts' }, rows.filter(Boolean).flatMap(([label, value]) => [h('dt', { text: label }), h('dd', { text: String(value) })]));
+
+/** What the open film cost to write, to store and to play, and how large it would be as a video file. */
+function telemetry() {
+  const asset = state.film.asset;
+  if (!asset?.film) return null;
+  const draft = state.film;
+  const seen = draft.telemetry?.asset === asset.id ? draft.telemetry : null;
+  const last = (kind) => [...(seen?.events || [])].reverse().find((event) => event.kind === kind);
+  const [made, played, measured] = [last('film.create'), draft.played || last('film.play'), last('film.render_measure')];
+  const group = (title, ...body) => h('div', { class: 'telemetry-group' }, h('h4', { text: t(title) }), body);
+  const row = (key, value) => [t(key), value];
+
+  const usage = made?.usage;
+  const writing = made
+    ? [facts([
+      row('telemetry.model', made.model),
+      row('telemetry.attempts', number(made.attempts)),
+      row('telemetry.tokens_in', number(usage.prompt_tokens)),
+      row('telemetry.tokens_out', number(usage.completion_tokens)),
+      usage.reasoning_tokens ? row('telemetry.tokens_reasoning', number(usage.reasoning_tokens)) : null,
+      usage.cached_tokens ? row('telemetry.tokens_cached', number(usage.cached_tokens)) : null,
+      row('telemetry.tokens_total', number(usage.total_tokens)),
+      row('telemetry.model_time', seconds(made.model_ms)),
+      row('telemetry.speed', t('telemetry.tokens_per_second', { n: number(made.tokens_per_second, 1) })),
+    ]),
+    usage.estimated ? h('p', { class: 'hint', text: t('telemetry.estimated') }) : null,
+    made.calls.length > 1 ? h('ol', { class: 'telemetry-calls' }, made.calls.map((call) => h('li', { text: t(`telemetry.call_${call.outcome}`, { tokens: number(call.usage.total_tokens), time: seconds(call.millis), issues: [...new Set(call.issues)].slice(0, 4).join(', ') }) }))) : null]
+    : [h('p', { class: 'hint', text: t('telemetry.no_writing') })];
+
+  const film = seen?.film;
+  const content = film ? facts([
+    row('telemetry.duration', seconds(film.seconds * 1000)),
+    row('telemetry.shots', number(film.shots)),
+    row('telemetry.cues', t('telemetry.cues_moving', { n: number(film.cues), moving: number(film.moving_cues) })),
+    row('telemetry.cast', number(film.cast)),
+    row('telemetry.most_performers', number(film.most_performers)),
+    row('telemetry.scenery', t('telemetry.scenery_effects', { scenery: number(film.scenery), effects: number(film.effects) })),
+    row('telemetry.stored', bytes(seen.manifest_bytes)),
+  ]) : null;
+
+  const playback = played ? facts([
+    row('telemetry.fps', number(played.fps, 1)),
+    row('telemetry.frame_time', t('telemetry.frame_ms', { average: number(played.frame_ms_average, 1), p95: number(played.frame_ms_p95, 1), max: number(played.frame_ms_max, 1) })),
+    played.draw_ms_average != null ? row('telemetry.draw_work', t('telemetry.draw_ms', { average: number(played.draw_ms_average, 1), p95: number(played.draw_ms_p95, 1) })) : null,
+    row('telemetry.slow_frames', t('telemetry.of', { n: number(played.slow_frames), total: number(played.frames) })),
+    row('telemetry.draw_calls', number(played.draw_calls)),
+    row('telemetry.triangles', number(played.triangles)),
+    row('telemetry.performers_built', t('telemetry.built_in', { n: number(played.actors), ms: number(played.build_ms) })),
+    row('telemetry.canvas', `${played.canvas_width} × ${played.canvas_height}`),
+    played.js_heap_bytes ? row('telemetry.js_memory', bytes(played.js_heap_bytes)) : null,
+    played.gpu ? row('telemetry.gpu', played.gpu) : null,
+  ]) : h('p', { class: 'hint', text: t('telemetry.no_playback') });
+
+  const used = seen?.resources;
+  const server = used ? facts([
+    row('telemetry.memory', t('telemetry.memory_peak', { now: bytes(used.process.rss_bytes), peak: bytes(used.process.peak_rss_bytes) })),
+    row('telemetry.cpu', seconds(used.process.cpu_user_ms + used.process.cpu_system_ms)),
+    row('telemetry.machine', t('telemetry.cores_memory', { cores: number(used.system.cores), memory: bytes(used.system.memory_bytes) })),
+    row('telemetry.disk', t('telemetry.files', { size: bytes(used.storage.bytes), n: number(used.storage.files) })),
+    row('telemetry.log', seen.path),
+  ]) : null;
+
+  const video = measured?.video;
+  const render = [
+    seen?.render ? facts(seen.render.map((format) => [format.name, t('telemetry.render_row', { frames: number(format.frames), low: bytes(format.low_bytes), high: bytes(format.high_bytes), raw: bytes(format.raw_bytes) })])) : null,
+    h('p', { class: 'hint', text: t('telemetry.render_hint') }),
+    measured ? facts([
+      video ? row('telemetry.measured', t('telemetry.measured_value', { size: bytes(video.bytes), codec: video.codec, format: `${measured.width}×${measured.height}, ${measured.fps} fps`, rate: number(video.bits_per_second / 1e6, 2) })) : row('telemetry.measured', t('telemetry.no_encoder')),
+      video ? row('telemetry.measured_how', t(video.mode === 'quantizer' ? 'telemetry.mode_quality' : 'telemetry.mode_bitrate', { q: video.quantizer, rate: number((video.target_bits_per_second || 0) / 1e6, 0), time: seconds(video.encode_seconds * 1000), speed: number(video.speed, 1) })) : null,
+      measured.stills ? row('telemetry.stills', t('telemetry.stills_value', { png: bytes(measured.stills.png_frame_bytes), jpeg: bytes(measured.stills.jpeg_frame_bytes), sequence: bytes(measured.stills.png_sequence_bytes) })) : null,
+      measured.error ? row('telemetry.measure_error', measured.error) : null,
+    ]) : null,
+    h('button', { class: 'btn btn-secondary', type: 'button', disabled: draft.measuring, onClick: () => run('film.measure') }, icon('validate', 18), h('span', { text: t(draft.measuring ? 'telemetry.measuring' : 'telemetry.measure') })),
+    h('p', { class: 'llm-note', role: 'status', 'aria-busy': String(draft.measuring) }, draft.measureNote ? h('span', { text: draft.measureNote }) : null),
+  ];
+
+  const fold = h('details', { class: 'fold', open: state.folds.has('film.telemetry') },
+    h('summary', { class: 'fold-head' }, h('span', { text: t('telemetry.title') }), icon('chevron', 18)),
+    h('div', { class: 'fold-body telemetry' },
+      group('telemetry.writing', writing),
+      content ? group('telemetry.content', content) : null,
+      group('telemetry.playback', playback),
+      group('telemetry.render', render),
+      server ? group('telemetry.server', server) : null));
+  fold.addEventListener('toggle', () => { if (fold.open) state.folds.add('film.telemetry'); else state.folds.delete('film.telemetry'); });
+  return fold;
+}
+
 function renderPanel() {
   if (state.mode !== 'film') return;
   const root = $('#panel');
@@ -379,6 +764,7 @@ function renderPanel() {
     h('h2', { class: 'panel-title', id: 'panel-title', text: t('rail.film') }),
     ideaForm(),
     script(),
+    telemetry(),
     saved.length ? h('section', { 'aria-labelledby': 'film-saved-title' },
       h('h3', { class: 'section-title', id: 'film-saved-title', text: t('film.saved') }),
       h('ul', { class: 'rows' }, saved.map((asset) => h('li', {}, h('button', { class: `row row-button${state.film.asset?.id === asset.id ? ' is-selected' : ''}`, type: 'button', 'aria-pressed': String(state.film.asset?.id === asset.id), onClick: () => run('film.open', asset.id) },
@@ -402,9 +788,9 @@ function readObject(text) {
 export function filmActions({ guarded }) {
   const adopt = async (saved) => {
     await refreshLibrary();
-    state.film.asset = saved.asset;
-    state.film.issues = [];
+    Object.assign(state.film, { asset: saved.asset, issues: [], played: null, measureNote: '' });
     emit('film');
+    run('film.telemetry');
     if (!reducedMotion()) player?.play();
   };
   const failed = (error, model) => {
@@ -422,9 +808,35 @@ export function filmActions({ guarded }) {
   return {
     'film.open': (id) => guarded(async () => {
       const found = state.catalog.find((view) => view.asset.id === id)?.asset || (await api.get(`/assets/${id}`)).asset;
-      state.film.asset = found;
+      Object.assign(state.film, { asset: found, played: null, measureNote: '' });
       if (state.mode !== 'film') await run('mode.set', 'film'); else emit('film');
+      run('film.telemetry');
     }),
+    // What the log holds about the open film, with what the server is using right now.
+    'film.telemetry': async () => {
+      const asset = state.film.asset;
+      if (!asset) return;
+      try {
+        const seen = await api.get('/telemetry', { asset: asset.id, kind: 'film.', limit: 80 });
+        if (state.film.asset?.id !== asset.id) return;
+        state.film.telemetry = { ...seen, asset: asset.id };
+        emit('film-panel');
+      } catch { /* the page works without its telemetry */ }
+    },
+    'film.measure': async () => {
+      const draft = state.film;
+      const asset = draft.asset;
+      if (!asset || !player || draft.measuring) return;
+      Object.assign(draft, { measuring: true, measureNote: t('telemetry.measure_start') });
+      state.folds.add('film.telemetry');
+      emit('film-panel');
+      const measured = await player.measureRender({ onProgress: (done) => { const note = $('#panel .telemetry [role="status"] span'); if (note) note.textContent = t('telemetry.measure_progress', { percent: Math.round(done * 100) }); } });
+      draft.measuring = false;
+      draft.measureNote = !measured ? '' : measured.error ? t('telemetry.measure_failed', { reason: measured.error }) : t('telemetry.measure_done');
+      if (measured) await api.post('/telemetry', { kind: 'film.render_measure', asset_id: asset.id, data: measured }).catch(() => {});
+      emit('film-panel');
+      run('film.telemetry');
+    },
     'film.toggle': () => { if (!player) return; if (player.playing) player.pause(); else player.play(); },
     'film.seek': (time) => { player?.seek(time); },
     'film.step': (direction) => {

@@ -341,8 +341,14 @@ pub struct Cue {
     pub copies: u32,
     /// How far the copies scatter around the placement, per axis.
     pub spread: [f64; 3],
-    /// `linear`, `in`, `out` or `in_out`; empty means `in_out`.
+    /// `linear`, `in`, `out`, `in_out`, `back` (overshoots, then settles) or `bounce`;
+    /// empty means `in_out`.
     pub ease: String,
+    /// When in the shot the move from `from` to `to` begins and ends, as fractions of
+    /// the shot (0 is its first frame, 1 its last). An `end` of 0 means the last frame.
+    /// Before `start` the cast member waits at `from`; after `end` it stays at `to`.
+    pub start: f64,
+    pub end: f64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -367,6 +373,12 @@ pub struct Shot {
     /// What the viewer sees, in one sentence: the script's action line.
     pub picture: String,
     pub backdrop: String,
+    /// Set dressing the player builds itself (`hills`, `trees`, `graves`, `moon`...).
+    pub scenery: Vec<String>,
+    /// What is in the air for the whole shot (`rain`, `mist`, `fireflies`...).
+    pub effect: String,
+    /// How the shot begins: `cut` (the default) or `fade` from dark.
+    pub transition: String,
     pub camera: FilmCamera,
     pub cues: Vec<Cue>,
 }
@@ -376,6 +388,9 @@ pub struct Shot {
 pub struct CastMember {
     pub id: String,
     pub asset_id: String,
+    /// How large it is on stage at scale 1, in stage units: a character's height, an
+    /// object's longest side. 0 keeps the size the asset was built at.
+    pub size: f64,
 }
 
 /// A short film: a cast of library assets and a list of shots played one after another.

@@ -143,15 +143,18 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--inset); 
 .film-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; container-type: size; }
 .film-screen { position: relative; width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-md); background: var(--inset); container-type: inline-size; }
 .film-canvas { display: block; width: 100%; height: 100%; }
-.film-caption { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); max-width: 84%; padding: 0.3em 0.75em; border-radius: var(--radius-md); background: var(--ink); color: #fffbf0; font: 600 clamp(14px, 3.2cqw, 34px)/1.25 var(--display); letter-spacing: -0.01em; text-align: center; text-wrap: balance; }
+.film-caption { position: absolute; left: 5%; right: 5%; bottom: 4.5%; width: fit-content; margin-inline: auto; padding: 0.3em 0.75em; border-radius: var(--radius-md); background: var(--ink); color: #fffbf0; font: 600 clamp(13px, 2.85cqw, 32px)/1.22 var(--display); letter-spacing: -0.01em; text-align: center; text-wrap: balance; }
+.film-caption { transition: opacity 200ms, translate 200ms; }
+.film-caption.is-new { opacity: 0; translate: 0 10px; transition: none; }
+.film-shade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 .film-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--text); }
 .film-empty h1 { font: 600 28px/1.15 var(--display); letter-spacing: -0.02em; }
 .film-empty p { max-width: 44ch; color: var(--muted); }
 .film-bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 16px 14px; color: #fffbf0; }
 .film-time { min-width: 92px; font-size: 13px; font-weight: 600; }
 .film-track { position: relative; flex: 1; min-width: 0; }
-.film-shots { display: flex; gap: 3px; }
-.film-shot { min-width: 0; min-height: var(--hit); flex-basis: 0; padding: 0; border: 2px solid transparent; border-radius: var(--radius-sm); background: #4a4132; color: #fffbf0; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 150ms; }
+.film-shots { display: flex; gap: 3px; overflow-x: auto; }
+.film-shot { min-width: var(--hit); min-height: var(--hit); flex-basis: 0; padding: 0; border: 2px solid transparent; border-radius: var(--radius-sm); background: #4a4132; color: #fffbf0; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 150ms; }
 .film-shot:hover { background: #63583f; }
 .film-shot[aria-current="true"] { background: var(--sun); color: var(--ink); border-color: #fffbf0; }
 .film-progress { position: absolute; left: 0; right: 0; bottom: -7px; height: 4px; border-radius: 2px; background: #4a4132; pointer-events: none; }
@@ -176,6 +179,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--inset); 
 .cast-art { width: 100%; aspect-ratio: 1; display: grid; place-items: center; }
 .cast-art canvas, .cast-art img { width: 100%; height: 100%; object-fit: contain; }
 .cast-name { font-size: 11px; font-weight: 600; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.telemetry-group { display: flex; flex-direction: column; gap: 8px; }
+.telemetry-group h4 { font-size: 13px; font-weight: 700; }
+.telemetry-group + .telemetry-group { padding-top: 14px; border-top: 2px solid var(--border); }
+.telemetry-calls { display: flex; flex-direction: column; gap: 4px; padding-left: 18px; font-size: 13px; color: var(--muted); list-style: decimal; }
 .row-button { width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit; }
 .row-button:hover { background: var(--inset); }
 

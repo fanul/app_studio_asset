@@ -25,7 +25,7 @@ export const state = {
   recipe: { brief: '', type: 'character', prompt: '', answer: '', issues: [], error: '' },
   folds: new Set(), // ids of the open collapsible sections
   // the film page: the open film asset and the idea being written
-  film: { asset: null, idea: '', seconds: 30, busy: false, note: '', issues: [], prompt: '', answer: '' },
+  film: { asset: null, idea: '', seconds: 30, busy: false, note: '', issues: [], prompt: '', answer: '', telemetry: null, played: null, measuring: false, measureNote: '' },
   // the connected language model: status never holds the key
   llm: { status: null, models: [], modelsState: 'idle', modelsError: '', busy: false, done: false, note: '' },
   // library

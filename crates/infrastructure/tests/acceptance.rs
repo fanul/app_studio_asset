@@ -873,13 +873,18 @@ impl application::ports::TextModel for Scripted {
         "scripted-model"
     }
 
-    async fn complete(&self, prompt: &str) -> application::ports::PortResult<String> {
+    async fn complete(
+        &self,
+        prompt: &str,
+    ) -> application::ports::PortResult<application::ports::Completion> {
         self.prompts.lock().unwrap().push(prompt.to_string());
-        match self.answers.lock().unwrap().pop() {
-            Some(Ok(answer)) => Ok(answer),
-            Some(Err(message)) => Err(application::ports::PortError::Provider(message)),
-            None => Ok("I have nothing more to say.".to_string()),
-        }
+        let text = match self.answers.lock().unwrap().pop() {
+            Some(Ok(answer)) => answer,
+            Some(Err(message)) => return Err(application::ports::PortError::Provider(message)),
+            None => "I have nothing more to say.".to_string(),
+        };
+        let usage = application::ports::Usage::estimate(prompt, &text);
+        Ok(application::ports::Completion { text, usage })
     }
 }
 
@@ -972,11 +977,11 @@ async fn a_film_is_written_cast_and_stored_as_one_thing() {
     let wrong = r#"{"title":"Awan","cast":[{"id":"prof","use":"profesor"}],"shots":[{"seconds":5,"caption":"Awan","cues":[{"cast":"prof"}]}]}"#;
     let right = r##"Here is the film:
 {"title":"Terjadinya awan","logline":"Air menguap, naik, lalu menjadi awan.",
- "cast":[{"id":"guru","use":"guru"},{"id":"awan","use":"awan"},
-         {"id":"tetes","recipe":{"type":"item","name":"Tetes air","model":{"palette":["#6FBDE6"],"pieces":[{"shape":"ball","size":[0.2,0.26,0.2],"at":[0,0.13,0]}]}}}],
+ "cast":[{"id":"guru","size":2,"use":"guru"},{"id":"awan","size":5,"use":"awan"},
+         {"id":"tetes","size":0.1,"recipe":{"type":"item","name":"Tetes air","model":{"palette":["#6FBDE6"],"pieces":[{"shape":"ball","size":[0.2,0.26,0.2],"at":[0,0.13,0]}]}}}],
  "shots":[
   {"seconds":3,"caption":"Dari mana awan datang?","picture":"Guru menunjuk langit.","backdrop":"sea","camera":{"frame":"medium","at":[-3,1.5,0]},
-   "cues":[{"cast":"guru","from":{"at":[-3,0,0],"scale":1},"pose":"point","expression":"thinking"}]},
+   "cues":[{"cast":"guru","from":{"at":[-3,0,0],"scale":1},"pose":"point","expression":"thinking","motion":"nod"}]},
   {"seconds":5,"caption":"Air laut menguap dan naik","picture":"Tetes air naik.","backdrop":"sea","camera":{"frame":"wide","at":[0,2,0],"to":[0,3,0]},
    "cues":[{"cast":"tetes","from":{"at":[0,0.2,0],"scale":1},"to":{"at":[0,5,0],"scale":0.6},"copies":12,"spread":[3,0.4,1]}]},
   {"seconds":4,"caption":"Di atas, uap menjadi awan","picture":"Awan membesar.","backdrop":"sky","camera":{"frame":"medium","at":[0,3,0]},
@@ -987,6 +992,27 @@ async fn a_film_is_written_cast_and_stored_as_one_thing() {
         .await
         .unwrap();
     assert_eq!(written.attempts, 2);
+    // Both rounds are on record: what each cost and why the first one came back.
+    assert_eq!(
+        written
+            .calls
+            .iter()
+            .map(|call| call.outcome)
+            .collect::<Vec<_>>(),
+        ["rejected", "accepted"]
+    );
+    assert!(
+        written.calls[0]
+            .issues
+            .contains(&"film_cast_missing".to_string())
+    );
+    assert_eq!(
+        written.usage.total_tokens,
+        written.calls[0].usage.total_tokens + written.calls[1].usage.total_tokens
+    );
+    assert!(written.usage.estimated && written.usage.prompt_tokens > 1000);
+    let film = written.saved.asset.film.as_ref().unwrap();
+    assert_eq!(film.cast[2].size, 0.1);
     let second = model.prompts.lock().unwrap()[1].clone();
     assert!(second.contains("- cast.0.use: film_cast_missing (profesor)"));
     assert!(second.contains("- shots: film_length_off"));

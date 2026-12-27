@@ -4,13 +4,15 @@
 //! The API key is a secret. It is written to `llm.json` with owner-only permissions,
 //! is never returned to the UI, never logged, and never put in a URL.
 
-use application::ports::{PortError, PortResult, TextModel};
+use crate::telemetry::Telemetry;
+use application::ports::{Completion, PortError, PortResult, TextModel, Usage};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 const SETTINGS_FILE: &str = "llm.json";
 const MAX_FIELD_CHARS: usize = 400;
@@ -303,6 +305,7 @@ impl LlmGateway {
             base_url: settings.base_url,
             api_key: settings.api_key,
             model,
+            watch: None,
         })
     }
 }
@@ -313,6 +316,76 @@ pub struct ChatModel {
     base_url: String,
     api_key: String,
     model: String,
+    watch: Option<Watch>,
+}
+
+/// Where a model's calls are logged, and what they are for.
+struct Watch {
+    telemetry: Arc<Telemetry>,
+    trace: String,
+    purpose: String,
+    calls: AtomicU32,
+}
+
+impl ChatModel {
+    /// Logs every call this model makes as an `llm.call` event. `trace` ties the calls
+    /// of one request together; `purpose` says what was being written.
+    pub fn observed(mut self, telemetry: Arc<Telemetry>, trace: &str, purpose: &str) -> Self {
+        self.watch = Some(Watch {
+            telemetry,
+            trace: trace.to_string(),
+            purpose: purpose.to_string(),
+            calls: AtomicU32::new(0),
+        });
+        self
+    }
+
+    fn log(&self, fields: Value) {
+        let Some(watch) = &self.watch else { return };
+        let mut event = json!({
+            "trace": watch.trace,
+            "purpose": watch.purpose,
+            "model": self.model,
+            "call": watch.calls.fetch_add(1, Ordering::Relaxed) + 1,
+        });
+        if let (Value::Object(event), Value::Object(fields)) = (&mut event, fields) {
+            event.extend(fields);
+        }
+        watch.telemetry.record("llm.call", event);
+    }
+}
+
+/// The service's own count of what an answer cost, when it sent one.
+fn usage_of(value: &Value) -> Option<Usage> {
+    let usage = value.get("usage")?;
+    let count = |pointer: &str| usage.pointer(pointer).and_then(Value::as_u64);
+    let prompt_tokens = count("/prompt_tokens")?;
+    let completion_tokens = count("/completion_tokens").unwrap_or(0);
+    Some(Usage {
+        prompt_tokens,
+        completion_tokens,
+        reasoning_tokens: count("/completion_tokens_details/reasoning_tokens").unwrap_or(0),
+        cached_tokens: count("/prompt_tokens_details/cached_tokens").unwrap_or(0),
+        total_tokens: count("/total_tokens").unwrap_or(prompt_tokens + completion_tokens),
+        estimated: false,
+    })
+}
+
+/// The rate-limit headers a service sent, by name: how much of the quota is left.
+fn rate_limits(headers: &reqwest::header::HeaderMap) -> Value {
+    let mut found = serde_json::Map::new();
+    for (name, value) in headers {
+        let name = name.as_str();
+        if (name.contains("ratelimit") || name == "retry-after")
+            && let Ok(text) = value.to_str()
+        {
+            found.insert(
+                name.to_string(),
+                json!(text.chars().take(80).collect::<String>()),
+            );
+        }
+    }
+    Value::Object(found)
 }
 
 /// `choices[0].message.content`, as plain text or as a list of text parts.
@@ -336,33 +409,104 @@ impl TextModel for ChatModel {
         &self.model
     }
 
-    async fn complete(&self, prompt: &str) -> PortResult<String> {
+    async fn complete(&self, prompt: &str) -> PortResult<Completion> {
         let request =
             json!({ "model": self.model, "messages": [{ "role": "user", "content": prompt }] });
-        let response = self
+        let sent = json!({
+            "prompt_chars": prompt.chars().count(),
+            "prompt_bytes": prompt.len(),
+        });
+        let with = |extra: Value| {
+            let mut event = sent.clone();
+            if let (Value::Object(event), Value::Object(extra)) = (&mut event, extra) {
+                event.extend(extra);
+            }
+            event
+        };
+        let started = Instant::now();
+        let response = match self
             .http
             .post(format!("{}/chat/completions", self.base_url))
             .bearer_auth(&self.api_key)
             .json(&request)
             .send()
             .await
-            .map_err(unreachable)?;
+        {
+            Ok(response) => response,
+            Err(error) => {
+                let millis = started.elapsed().as_millis() as u64;
+                let reason = if error.is_timeout() {
+                    "timeout"
+                } else {
+                    "unreachable"
+                };
+                self.log(with(
+                    json!({ "ok": false, "error": reason, "millis": millis }),
+                ));
+                return Err(unreachable(error));
+            }
+        };
         let status = response.status();
+        let first_byte_ms = started.elapsed().as_millis() as u64;
+        let limits = rate_limits(response.headers());
         let body = response.text().await.map_err(unreachable)?;
+        let millis = started.elapsed().as_millis() as u64;
+        let received = json!({
+            "http_status": status.as_u16(),
+            "millis": millis,
+            "first_byte_ms": first_byte_ms,
+            "response_bytes": body.len(),
+            "rate_limits": limits,
+        });
+        let fail = |reason: &str| {
+            let mut event = with(received.clone());
+            event["ok"] = json!(false);
+            event["error"] = json!(reason);
+            self.log(event);
+        };
         if !status.is_success() {
+            fail("http_error");
             return Err(failure(status, &body));
         }
         if body.len() > MAX_ANSWER_BYTES {
+            fail("answer_too_long");
             return Err(provider(
                 "the model's answer is far too long to be a recipe",
             ));
         }
-        serde_json::from_str::<Value>(&body)
-            .ok()
+        let value = serde_json::from_str::<Value>(&body).ok();
+        let text = value
             .as_ref()
             .and_then(answer_text)
-            .filter(|text| !text.trim().is_empty())
-            .ok_or_else(|| provider("the model service sent an answer without text"))
+            .filter(|text| !text.trim().is_empty());
+        let Some(text) = text else {
+            fail("no_text");
+            return Err(provider("the model service sent an answer without text"));
+        };
+        let usage = value
+            .as_ref()
+            .and_then(usage_of)
+            .unwrap_or_else(|| Usage::estimate(prompt, &text));
+        let seconds = (millis as f64 / 1000.0).max(0.001);
+        let mut event = with(received);
+        event["ok"] = json!(true);
+        event["answer_chars"] = json!(text.chars().count());
+        event["usage"] = json!(usage);
+        event["tokens_per_second"] =
+            json!((usage.completion_tokens as f64 / seconds * 10.0).round() / 10.0);
+        event["finish_reason"] = value
+            .as_ref()
+            .and_then(|value| value.pointer("/choices/0/finish_reason"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        // The model that actually answered, which a gateway may have swapped.
+        event["served_by"] = value
+            .as_ref()
+            .and_then(|value| value.get("model"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        self.log(event);
+        Ok(Completion { text, usage })
     }
 }
 
@@ -389,6 +533,36 @@ mod tests {
         ] {
             assert!(checked_base_url(bad).is_err(), "{bad} should be rejected");
         }
+    }
+
+    #[test]
+    fn token_counts_come_from_the_service_when_it_sends_them() {
+        let counted = json!({ "usage": { "prompt_tokens": 2900, "completion_tokens": 1400, "total_tokens": 4300,
+            "completion_tokens_details": { "reasoning_tokens": 300 }, "prompt_tokens_details": { "cached_tokens": 1024 } } });
+        assert_eq!(
+            usage_of(&counted),
+            Some(Usage {
+                prompt_tokens: 2900,
+                completion_tokens: 1400,
+                reasoning_tokens: 300,
+                cached_tokens: 1024,
+                total_tokens: 4300,
+                estimated: false,
+            })
+        );
+        // A service that only counts the two sides still gets a total.
+        let plain = json!({ "usage": { "prompt_tokens": 10, "completion_tokens": 5 } });
+        assert_eq!(usage_of(&plain).unwrap().total_tokens, 15);
+        assert_eq!(usage_of(&json!({ "choices": [] })), None);
+        let guessed = Usage::estimate("abcdefgh", "abcde");
+        assert_eq!(
+            (
+                guessed.prompt_tokens,
+                guessed.completion_tokens,
+                guessed.estimated
+            ),
+            (2, 2, true)
+        );
     }
 
     #[test]

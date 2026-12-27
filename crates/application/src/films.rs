@@ -6,7 +6,7 @@
 
 use crate::error::{AppError, AppResult};
 use crate::ports::{Change, Files, Store, TextModel};
-use crate::recipes::{MAX_MODEL_ATTEMPTS, Written};
+use crate::recipes::{MAX_MODEL_ATTEMPTS, Rounds, Written};
 use crate::{Ctx, Saved, Studio, audit, new_id, now};
 use domain::film::{self, CastOption, FilmScript};
 use domain::validation::{Issue, Severity, blocks_release};
@@ -160,8 +160,9 @@ impl<S: Store, F: Files> Studio<S, F> {
         let first = self.film_prompt(idea, seconds).await?;
         let mut ask = first.clone();
         let mut issues: Vec<Issue> = Vec::new();
-        for attempt in 1..=MAX_MODEL_ATTEMPTS {
-            let answer = model.complete(&ask).await?;
+        let mut rounds = Rounds::default();
+        for _ in 1..=MAX_MODEL_ATTEMPTS {
+            let answer = rounds.ask(model, &ask).await?;
             let Some(mut script) = film::parse(&answer) else {
                 issues = vec![Issue {
                     code: "recipe_not_json",
@@ -169,20 +170,16 @@ impl<S: Store, F: Files> Studio<S, F> {
                     field: "script".to_string(),
                     detail: String::new(),
                 }];
+                rounds.rejected(&issues);
                 ask = domain::recipes::correction(&first, &answer, &[]);
                 continue;
             };
             script.author = model.name().to_string();
             script.brief = idea.trim().to_string();
             match self.create_film(ctx, script, Some(seconds)).await {
-                Ok(saved) => {
-                    return Ok(Written {
-                        saved,
-                        model: model.name().to_string(),
-                        attempts: attempt,
-                    });
-                }
+                Ok(saved) => return Ok(rounds.written(saved, model)),
                 Err(AppError::Validation(found)) => {
+                    rounds.rejected(&found);
                     ask = domain::recipes::correction(&first, &answer, &found);
                     issues = found;
                 }

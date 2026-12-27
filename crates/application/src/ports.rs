@@ -121,10 +121,54 @@ pub trait Files: Send + Sync + 'static {
     fn packages(&self) -> impl Future<Output = PortResult<Vec<PackageInfo>>> + Send;
 }
 
-/// A language model: one prompt in, one answer out. The studio decides what to ask and
-/// checks what comes back; which service answers is infrastructure's business.
+/// What one answer cost, as the model service counted it. When the service does not
+/// say, the numbers are worked out from the text at four characters a token and
+/// `estimated` is set.
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    /// The part of `completion_tokens` the model spent thinking, when it reports that.
+    pub reasoning_tokens: u64,
+    /// The part of `prompt_tokens` the service read from its cache.
+    pub cached_tokens: u64,
+    pub total_tokens: u64,
+    pub estimated: bool,
+}
+
+impl Usage {
+    pub fn estimate(prompt: &str, answer: &str) -> Self {
+        let tokens = |text: &str| (text.chars().count() as u64).div_ceil(4);
+        let (prompt_tokens, completion_tokens) = (tokens(prompt), tokens(answer));
+        Self {
+            prompt_tokens,
+            completion_tokens,
+            total_tokens: prompt_tokens + completion_tokens,
+            estimated: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn add(&mut self, other: &Usage) {
+        self.prompt_tokens += other.prompt_tokens;
+        self.completion_tokens += other.completion_tokens;
+        self.reasoning_tokens += other.reasoning_tokens;
+        self.cached_tokens += other.cached_tokens;
+        self.total_tokens += other.total_tokens;
+        self.estimated |= other.estimated;
+    }
+}
+
+/// A model's answer and what it cost.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Completion {
+    pub text: String,
+    pub usage: Usage,
+}
+
+/// A language model that answers one prompt with text. The studio asks it for recipes.
 pub trait TextModel: Send + Sync {
     /// The model's name, recorded as the author of what it writes.
     fn name(&self) -> &str;
-    fn complete(&self, prompt: &str) -> impl Future<Output = PortResult<String>> + Send;
+    fn complete(&self, prompt: &str) -> impl Future<Output = PortResult<Completion>> + Send;
 }

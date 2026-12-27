@@ -1226,7 +1226,49 @@ function attachModel(kit, rig, { slot, model, scale = 1, hangs = false }) {
   }
 }
 
-const BUILDERS = { top: buildTop, outer: buildOuter, apron: buildApron, bottom: buildBottom, shoes: buildShoes, glasses: buildGlasses, mask: buildMask };
+/**
+ * A burial shroud (kain kafan): one wrap from the crown to past the feet, gathered and
+ * tied above the head, with ties at the neck, the middle and the ankles. Arms and legs
+ * are inside it, so they are not drawn: a figure in a shroud can only hop.
+ */
+function buildShroud(kit, rig, [main, accent = main]) {
+  const cloth = kit.mat(main, { side: THREE.DoubleSide });
+  const tie = kit.mat(accent);
+  const profile = [[0.02, -0.64], [0.13, -0.62], [0.185, -0.5], [0.235, -0.2], [0.27, 0.1], [0.3, 0.38], [0.275, 0.52], [0.18, 0.61]];
+  const wrap = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 36);
+  wrap.scale(1.08 * (1 + BELLY), 1, 0.84 * (1 + BELLY));
+  kit.add(rig.spine, wrap, cloth);
+  const band = (y, radius) => {
+    const ring = torus(radius, 0.017);
+    ring.rotateX(Math.PI / 2);
+    ring.scale(1.08 * (1 + BELLY), 1, 0.84 * (1 + BELLY));
+    kit.add(rig.spine, ring, tie, { p: [0, y, 0], hull: false });
+  };
+  band(0.59, 0.195);
+  band(0.1, 0.275);
+  band(-0.5, 0.19);
+
+  // The hood: closed at the back, over the forehead and under the chin, open on the face.
+  const r = HEAD.r * 1.07;
+  const open = 0.86;
+  const pieces = [
+    new THREE.SphereGeometry(r, 28, 20, Math.PI / 2 + open, TAU - 2 * open),
+    new THREE.SphereGeometry(r, 28, 8, 0, TAU, 0, 0.74),
+    new THREE.SphereGeometry(r, 28, 8, 0, TAU, 2.36, Math.PI - 2.36),
+  ];
+  for (const piece of pieces) { piece.scale(...HEAD.scale); kit.add(rig.head, piece, cloth, { p: [0, HEAD.y, 0] }); }
+  const crown = HEAD.y + r * HEAD.scale[1];
+  const tuft = new THREE.ConeGeometry(0.11, 0.2, 14, 1, true);
+  tuft.rotateX(Math.PI);
+  kit.add(rig.head, tuft, cloth, { p: [0, crown + 0.1, 0] });
+  const knot = torus(0.04, 0.016);
+  knot.rotateX(Math.PI / 2);
+  kit.add(rig.head, knot, tie, { p: [0, crown + 0.015, 0], hull: false });
+
+  for (const key of ['L', 'R']) { rig.arms[key].upper.visible = false; rig.legs[key].thigh.visible = false; }
+}
+
+const BUILDERS = { top: buildTop, outer: buildOuter, apron: buildApron, shroud: buildShroud, bottom: buildBottom, shoes: buildShoes, glasses: buildGlasses, mask: buildMask };
 
 /* ---------- assembly ---------- */
 
@@ -1270,7 +1312,8 @@ export function buildFigure(look, catalog, style = {}) {
   const hat = worn('hat');
   const covered = hat ? buildHat(kit, rig, hat.colors, hat.def.params) : false;
   const hair = look.hair && catalog.hair.find((entry) => entry.id === look.hair.part);
-  if (hair) buildHair(kit, rig, hairColor, hair.params, covered);
+  // A shroud covers the whole head but the face, so no hair shows under it.
+  if (hair && worn('outer')?.def.shape !== 'shroud') buildHair(kit, rig, hairColor, hair.params, covered);
   const prop = worn('prop');
   if (prop) buildProp(kit, rig, prop.colors, prop.def.params);
   for (const held of kit.style.held || []) attachModel(kit, rig, held);

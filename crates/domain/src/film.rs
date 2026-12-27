@@ -11,7 +11,7 @@
 //! answers the hook), adapted to a film with captions instead of a voice.
 
 use crate::assets;
-use crate::manifest::{Asset, AssetType, CastMember, Film, PromptRecord, Shot, Source};
+use crate::manifest::{Asset, AssetType, CastMember, Cue, Film, PromptRecord, Shot, Source};
 use crate::recipes::{self, Recipe, issue};
 use crate::validation::Issue;
 use crate::wardrobe;
@@ -21,13 +21,46 @@ use std::fmt::Write;
 
 pub const BACKDROPS: [&str; 7] = ["day", "dusk", "night", "sea", "sky", "field", "indoor"];
 pub const FRAMES: [&str; 3] = ["wide", "medium", "close"];
-pub const EASES: [&str; 4] = ["linear", "in", "out", "in_out"];
+pub const EASES: [&str; 6] = ["linear", "in", "out", "in_out", "back", "bounce"];
+/// Set dressing the player knows how to build.
+pub const SCENERY: [&str; 15] = [
+    "hills",
+    "mountains",
+    "trees",
+    "palms",
+    "bushes",
+    "rocks",
+    "grass",
+    "houses",
+    "graves",
+    "fence",
+    "clouds",
+    "birds",
+    "sun",
+    "moon",
+    "stars",
+];
+pub const EFFECTS: [&str; 7] = [
+    "rain",
+    "snow",
+    "mist",
+    "fireflies",
+    "leaves",
+    "dust",
+    "bubbles",
+];
+pub const TRANSITIONS: [&str; 2] = ["cut", "fade"];
+/// Motions that move the whole thing rather than its limbs, so objects can have them.
+pub const OBJECT_MOTIONS: [&str; 7] = ["float", "spin", "sway", "pulse", "shake", "hop", "flicker"];
+pub const MAX_SCENERY: usize = 6;
+pub const MIN_CAST_SIZE: f64 = 0.03;
+pub const MAX_CAST_SIZE: f64 = 40.0;
 pub const MAX_SHOTS: usize = 24;
 pub const MIN_SHOT_SECONDS: f64 = 1.5;
 pub const MAX_SHOT_SECONDS: f64 = 12.0;
 pub const MAX_FILM_SECONDS: f64 = 180.0;
 pub const MAX_CAST: usize = 12;
-pub const MAX_CUES: usize = 10;
+pub const MAX_CUES: usize = 14;
 pub const MAX_COPIES: u32 = 24;
 /// The stage a camera can see: nothing is placed further out than this.
 pub const STAGE_REACH: f64 = 14.0;
@@ -93,6 +126,15 @@ pub fn issues(film: &Film) -> Vec<FilmIssue> {
             );
         }
         ids.push(&member.id);
+        let sized = member.size == 0.0
+            || (member.size.is_finite() && (MIN_CAST_SIZE..=MAX_CAST_SIZE).contains(&member.size));
+        if !sized {
+            report(
+                "film_cast_size_invalid",
+                format!("film.cast.{index}.size"),
+                member.size.to_string(),
+            );
+        }
     }
 
     if film.shots.is_empty() || film.shots.len() > MAX_SHOTS {
@@ -134,6 +176,25 @@ pub fn issues(film: &Film) -> Vec<FilmIssue> {
                 "film_backdrop_unknown",
                 field("backdrop"),
                 shot.backdrop.clone(),
+            );
+        }
+        for (at, kind) in shot.scenery.iter().enumerate() {
+            if at >= MAX_SCENERY || !SCENERY.contains(&kind.as_str()) {
+                report(
+                    "film_scenery_unknown",
+                    format!("film.shots.{index}.scenery.{at}"),
+                    kind.clone(),
+                );
+            }
+        }
+        if !shot.effect.is_empty() && !EFFECTS.contains(&shot.effect.as_str()) {
+            report("film_effect_unknown", field("effect"), shot.effect.clone());
+        }
+        if !shot.transition.is_empty() && !TRANSITIONS.contains(&shot.transition.as_str()) {
+            report(
+                "film_transition_unknown",
+                field("transition"),
+                shot.transition.clone(),
             );
         }
         let camera = &shot.camera;
@@ -192,8 +253,21 @@ pub fn issues(film: &Film) -> Vec<FilmIssue> {
                     cue.expression.clone(),
                 );
             }
-            if !listed(&catalog.motions, &cue.motion) {
+            if !listed(&catalog.motions, &cue.motion)
+                && !OBJECT_MOTIONS.contains(&cue.motion.as_str())
+            {
                 report("look_motion_unknown", field("motion"), cue.motion.clone());
+            }
+            let timed = cue.start.is_finite()
+                && cue.end.is_finite()
+                && (0.0..1.0).contains(&cue.start)
+                && (cue.end == 0.0 || (cue.end > cue.start && cue.end <= 1.0));
+            if !timed {
+                report(
+                    "film_cue_timing_invalid",
+                    field("start"),
+                    format!("{} to {}", cue.start, cue.end),
+                );
             }
             if !cue.ease.is_empty() && !EASES.contains(&cue.ease.as_str()) {
                 report("film_ease_unknown", field("ease"), cue.ease.clone());
@@ -212,6 +286,8 @@ pub struct ScriptCast {
     #[serde(rename = "use")]
     pub uses: String,
     pub recipe: Option<Recipe>,
+    /// Its real size on stage in units: see `CastMember::size`.
+    pub size: f64,
 }
 
 /// A film as it is written, before its cast is resolved to library assets.
@@ -254,8 +330,8 @@ pub fn cast_option(asset: &Asset) -> Option<CastOption> {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    if note.chars().count() > 90 {
-        note = note.chars().take(90).collect();
+    if note.chars().count() > 200 {
+        note = note.chars().take(200).collect();
     }
     Some(CastOption {
         slug: asset.slug.clone(),
@@ -263,6 +339,15 @@ pub fn cast_option(asset: &Asset) -> Option<CastOption> {
         kind: asset.asset_type.as_str().to_string(),
         note,
     })
+}
+
+/// Whether a cue shows anything happening: it travels, changes size or has a motion.
+fn moves(cue: &Cue) -> bool {
+    !cue.motion.is_empty()
+        || cue
+            .to
+            .as_ref()
+            .is_some_and(|to| to.at != cue.from.at || to.scale != cue.from.scale)
 }
 
 /// Everything wrong with a script. `target` is the running time that was asked for;
@@ -291,9 +376,19 @@ pub fn check(script: &FilmScript, library: &[CastOption], target: Option<f64>) -
             }
             _ => found.push(issue("film_cast_source_invalid", &field, &member.id)),
         }
+        // A writer has to say how big everything is: sizes left to chance are how a
+        // water drop ends up larger than the cloud it belongs to.
+        if member.size == 0.0 {
+            found.push(issue(
+                "film_cast_size_missing",
+                &format!("{field}.size"),
+                &member.id,
+            ));
+        }
         cast.push(CastMember {
             id: member.id.clone(),
             asset_id: String::new(),
+            size: member.size,
         });
     }
     let film = Film {
@@ -305,6 +400,11 @@ pub fn check(script: &FilmScript, library: &[CastOption], target: Option<f64>) -
         // Script fields start at the top, not at `film`.
         let field = problem.field.trim_start_matches("film.");
         found.push(issue(problem.code, field, &problem.detail));
+    }
+    for (index, shot) in film.shots.iter().enumerate() {
+        if !shot.cues.iter().any(moves) {
+            found.push(issue("film_shot_still", &format!("shots.{index}.cues"), ""));
+        }
     }
     if let Some(target) = target {
         let total = duration(&film);
@@ -349,12 +449,106 @@ pub fn build(
             .map(|member| CastMember {
                 id: member.id.clone(),
                 asset_id: cast_assets.get(&member.id).cloned().unwrap_or_default(),
+                size: member.size,
             })
             .collect(),
         shots: script.shots.clone(),
     });
     assets::normalize(&mut asset);
     asset
+}
+
+/// What a film is made of, for the log and for the page.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct FilmStats {
+    pub seconds: f64,
+    pub shots: usize,
+    pub cast: usize,
+    pub cues: usize,
+    /// Cues that travel, change size or have a motion.
+    pub moving_cues: usize,
+    /// Everything on screen at once in the busiest shot, copies counted.
+    pub most_performers: u32,
+    pub caption_words: usize,
+    pub scenery: usize,
+    pub effects: usize,
+}
+
+pub fn stats(film: &Film) -> FilmStats {
+    let performers = |shot: &Shot| shot.cues.iter().map(|cue| cue.copies.max(1)).sum::<u32>();
+    FilmStats {
+        seconds: duration(film),
+        shots: film.shots.len(),
+        cast: film.cast.len(),
+        cues: film.shots.iter().map(|shot| shot.cues.len()).sum(),
+        moving_cues: film
+            .shots
+            .iter()
+            .flat_map(|shot| &shot.cues)
+            .filter(|cue| moves(cue))
+            .count(),
+        most_performers: film.shots.iter().map(performers).max().unwrap_or(0),
+        caption_words: film
+            .shots
+            .iter()
+            .map(|shot| shot.caption.split_whitespace().count())
+            .sum(),
+        scenery: film.shots.iter().map(|shot| shot.scenery.len()).sum(),
+        effects: film
+            .shots
+            .iter()
+            .filter(|shot| !shot.effect.is_empty())
+            .count(),
+    }
+}
+
+/// How large a film would be as a video file. These are budgets worked out from
+/// bitrates, not measurements: `low` is what flat-colour animation usually needs at
+/// constant quality, `high` the upload bitrate video sites recommend for the format.
+/// `raw` is every frame uncompressed at 3 bytes a pixel.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct RenderEstimate {
+    pub name: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub frames: u64,
+    pub raw_bytes: u64,
+    pub low_bytes: u64,
+    pub high_bytes: u64,
+}
+
+/// (name, width, height, frames a second, low and high megabits a second).
+const RENDER_FORMATS: [(&str, u32, u32, u32, f64, f64); 4] = [
+    ("720p30", 1280, 720, 30, 1.0, 5.0),
+    ("1080p30", 1920, 1080, 30, 2.0, 8.0),
+    ("1080p60", 1920, 1080, 60, 3.0, 12.0),
+    ("2160p30", 3840, 2160, 30, 8.0, 40.0),
+];
+
+pub fn render_estimates(seconds: f64) -> Vec<RenderEstimate> {
+    let seconds = if seconds.is_finite() {
+        seconds.max(0.0)
+    } else {
+        0.0
+    };
+    RENDER_FORMATS
+        .iter()
+        .map(|&(name, width, height, fps, low, high)| {
+            let frames = (seconds * f64::from(fps)).round() as u64;
+            let bytes = |megabits: f64| (megabits * 1_000_000.0 / 8.0 * seconds).round() as u64;
+            RenderEstimate {
+                name,
+                width,
+                height,
+                fps,
+                frames,
+                raw_bytes: frames * u64::from(width) * u64::from(height) * 3,
+                low_bytes: bytes(low),
+                high_bytes: bytes(high),
+            }
+        })
+        .collect()
 }
 
 pub fn parse(answer: &str) -> Option<FilmScript> {
@@ -368,18 +562,25 @@ How to write it:
 - The first shot is a hook: a question or a surprising picture that the last shot answers. Three seconds at most.
 - Every shot adds one new fact and follows from the one before it (\"so\", \"but\"), never \"and then\".
 - A new picture every 3 to 6 seconds. Each shot must look different from its neighbours: change the framing, the place or who is on screen.
-- Show it happening. If the caption says water rises, something on screen rises.
+- Show it happening. If the caption says water rises, something on screen rises. Every shot needs something that moves: it travels, grows, appears or has a motion. A shot where nothing moves is rejected.
+- Give each shot a beat: something enters or changes in the first half, and the picture has settled before the cut.
 - The film is silent. The caption is all the viewer reads, so keep it to about 3 words per second of the shot, plain words, no exclamation marks, in the language of the idea.
 - A guide character may point, react and look on, but the thing being explained does the acting.";
 
 const STAGING: &str = "\
 Staging:
-- The stage is seen from the front. x runs left (-) to right (+), y is height above the ground, z comes towards the viewer. Keep everything within x -6..6, y 0..7, z -3..3.
-- A character is 2 units tall and stands at y = 0. Objects stand on y = 0 unless they fly.
-- A cue puts one cast member in the shot. \"from\" is where it is when the shot starts; \"to\", when given, is where it has moved by the end. Scale 1 is natural size; scale 0 is invisible, so from scale 0 to scale 1 makes it appear and the reverse makes it vanish.
-- \"copies\" repeats a cast member (drops, bubbles, birds) and \"spread\" [x, y, z] scatters the copies around the placement. Copies start one after another, so rising drops look like a stream.
-- \"turn\" is in degrees: 0 faces the viewer, 90 faces right, -90 faces left. A character that moves sideways walks by itself.
-- Camera \"frame\": wide shows the whole stage, medium a group, close one face or thing. \"at\" is the point it looks at and \"to\" where that point drifts to. Use \"angle\" (-40..40) sparingly.
+- The stage is seen from the front. x runs left (-) to right (+), y is height above the ground, z comes towards the viewer. Keep the action within x -6..6, y 0..7, z -3..3.
+- Sizes are real. Every cast member has a \"size\" in stage units: a character's height, an object's longest side. One unit is about 0.85 m, so an adult is 2. The player rescales every asset to its size, whatever size its recipe was drawn at. Rough guide: raindrop or spark 0.08, coin or leaf 0.2, cat or bag 0.7, child 1.3, adult 2, door 2.4, car 4, tree 5, cloud 5, house 6, hill 12. Something a character wears or holds is sized against that character: a hat 0.5, a rope or belt around the body 0.6, a bag 0.7. When the film is about something tiny or huge, scale the whole cast together but keep the order of sizes true: a part is never larger than the thing it belongs to.
+- \"scale\" in a cue is only for change: 0 is invisible and 1 is the cast member's size. From 0 to 1 it appears, from 1 to 0 it vanishes. Never use scale to make one thing bigger than another; that is what size is for.
+- A cue puts one cast member in the shot. \"from\" is where it starts and \"to\" where it ends up. \"start\" and \"end\" (fractions of the shot, 0 to 1) say when the move happens: a character can walk in during 0 to 0.5 and then hold its pose, and a second thing can appear from 0.5. A character that travels walks by itself and takes its \"pose\" when it arrives.
+- \"motion\" keeps a cast member alive while it stays in place. Anything, objects included, can float, spin, sway, pulse, shake, hop or flicker: a sun pulses, a cloud floats, a flame flickers, a ghost floats or hops. Characters have more, listed below.
+- \"ease\": in_out for travel, out for arriving, back for popping in with a little overshoot, bounce for landing.
+- \"copies\" repeats a cast member (drops, birds, a crowd) and \"spread\" [x, y, z] scatters the copies. Copies set off one after another, so rising drops look like a stream.
+- \"turn\" is in degrees: 0 faces the viewer, 90 faces right, -90 faces left.
+- Dress the set. \"scenery\" lists what the player builds around the action by itself, up to 6 kinds. Use it for the place and keep the cast for what the story is about. Leave out scenery the story says is not there yet.
+- \"effect\" fills the air for the whole shot (mist, rain, fireflies...) or is \"\".
+- \"transition\" is \"fade\" when the shot starts a new place or time and \"cut\" otherwise.
+- Camera \"frame\": wide shows about 13 by 7.5 units, medium 9 by 5, close 5 by 3. Frame so the subject fills at least a third of the picture's height: a lone character needs medium or close. \"at\" is the point the camera looks at (a character's chest is y 1.2) and \"to\" where that point drifts to by the end; give most shots a small drift. \"angle\" (-40..40) moves the camera to the side.
 - Shots are cuts: a cast member that should stay must be given a cue again in the next shot, at the place it had reached.";
 
 /// The prompt that asks a language model for a film script. Deterministic for the same
@@ -410,8 +611,8 @@ pub fn prompt(idea: &str, seconds: f64, library: &[CastOption]) -> String {
   "title": "<short title, in the language of the idea>",
   "logline": "<the one idea, in one sentence>",
   "cast": [
-    { "id": "<short-lowercase-id>", "use": "<slug of a library asset>" },
-    { "id": "<short-lowercase-id>", "recipe": { <a recipe for something the library lacks> } }
+    { "id": "<short-lowercase-id>", "size": 2, "use": "<slug of a library asset>" },
+    { "id": "<short-lowercase-id>", "size": 0.1, "recipe": { <a recipe for something the library lacks> } }
   ],
   "shots": [
     {
@@ -419,10 +620,14 @@ pub fn prompt(idea: &str, seconds: f64, library: &[CastOption]) -> String {
       "caption": "<the words on screen>",
       "picture": "<what we see, one sentence>",
       "backdrop": "<backdrop id>",
-      "camera": { "frame": "wide", "at": [0, 1.5, 0], "to": [0, 2.5, 0], "angle": 0 },
+      "scenery": ["<scenery id>"],
+      "effect": "",
+      "transition": "cut",
+      "camera": { "frame": "medium", "at": [0, 1.2, 0], "to": [0.5, 1.4, 0], "angle": 0 },
       "cues": [
-        { "cast": "<cast id>", "from": { "at": [-2, 0, 0], "scale": 1 }, "to": { "at": [0, 0, 0], "scale": 1 },
-          "pose": "<pose id>", "expression": "<expression id>", "motion": "", "turn": 0, "copies": 1, "spread": [0, 0, 0], "ease": "in_out" }
+        { "cast": "<cast id>", "from": { "at": [-5, 0, 0], "scale": 1 }, "to": { "at": [-1, 0, 0], "scale": 1 },
+          "start": 0, "end": 0.6, "pose": "<pose id>", "expression": "<expression id>", "motion": "", "turn": 0,
+          "copies": 1, "spread": [0, 0, 0], "ease": "in_out" }
       ]
     }
   ]
@@ -430,6 +635,9 @@ pub fn prompt(idea: &str, seconds: f64, library: &[CastOption]) -> String {
 "##);
     let _ = writeln!(out, "\nbackdrop: {}", BACKDROPS.join(", "));
     let _ = writeln!(out, "camera.frame: {}", FRAMES.join(", "));
+    let _ = writeln!(out, "scenery: {}", SCENERY.join(", "));
+    let _ = writeln!(out, "effect: {}", EFFECTS.join(", "));
+    let _ = writeln!(out, "transition: {}", TRANSITIONS.join(", "));
     let _ = writeln!(out, "ease: {}", EASES.join(", "));
     let ids = |entries: &[wardrobe::Named]| {
         entries
@@ -446,15 +654,16 @@ pub fn prompt(idea: &str, seconds: f64, library: &[CastOption]) -> String {
     );
     let _ = writeln!(
         out,
-        "motion (characters only, or \"\"): {}",
-        ids(&catalog.motions)
+        "motion (anything, or \"\"): {}",
+        OBJECT_MOTIONS.join(", ")
     );
+    let _ = writeln!(out, "motion (characters only): {}", ids(&catalog.motions));
     let _ = writeln!(
         out,
         "Limits: at most {MAX_CAST} cast members, {MAX_CUES} cues per shot, {MAX_COPIES} copies per cue, shots of {MIN_SHOT_SECONDS} to {MAX_SHOT_SECONDS:.0} seconds."
     );
 
-    out.push_str("\nCast from the library (prefer these; give the slug in \"use\"):\n");
+    out.push_str("\nCast from the library (prefer these; give the slug in \"use\"). A note says what an asset already has: do not build that again as a separate cast member.\n");
     if library.is_empty() {
         out.push_str("  (the library is empty: write a recipe for every cast member)\n");
     }
@@ -480,7 +689,7 @@ pub fn prompt(idea: &str, seconds: f64, library: &[CastOption]) -> String {
     out.push_str("Character ids:\n");
     recipes::character_ids(&mut out, catalog);
 
-    out.push_str("\nBefore you answer, check: the seconds add up; every caption fits its shot; every cue names a cast id; every \"use\" is a slug from the list; the last shot answers the first.\n");
+    out.push_str("\nBefore you answer, check: the seconds add up; every caption fits its shot; every cue names a cast id; every \"use\" is a slug from the list; every cast member has a size and the sizes are in their true order; every shot has something that moves and a dressed set; the last shot answers the first.\n");
     out
 }
 
@@ -539,6 +748,7 @@ mod tests {
                 ..FilmCamera::default()
             },
             cues,
+            ..Shot::default()
         };
         let mut rising = cue("tetes", [0.0, 0.2, 0.0], Some([0.0, 5.0, 0.0]));
         rising.copies = 12;
@@ -546,6 +756,7 @@ mod tests {
         let mut guide = cue("guru", [-4.0, 0.0, 0.0], None);
         guide.pose = "point".into();
         guide.expression = "happy".into();
+        guide.motion = "nod".into();
         FilmScript {
             title: "Terjadinya awan".into(),
             logline: "Air laut menguap, naik, mendingin, lalu menjadi awan.".into(),
@@ -555,11 +766,13 @@ mod tests {
                     id: "guru".into(),
                     uses: "guru".into(),
                     recipe: None,
+                    size: 2.0,
                 },
                 ScriptCast {
                     id: "tetes".into(),
                     uses: String::new(),
                     recipe: Some(drop_recipe()),
+                    size: 0.1,
                 },
             ],
             shots: vec![
@@ -638,6 +851,7 @@ mod tests {
             id: "x".into(),
             uses: "guru".into(),
             recipe: Some(drop_recipe()),
+            size: 0.0,
         };
         let bad = FilmScript {
             title: "T".into(),
@@ -648,7 +862,72 @@ mod tests {
             .iter()
             .map(|i| i.code)
             .collect();
-        assert_eq!(codes, ["film_cast_source_invalid", "film_shots_invalid"]);
+        assert_eq!(
+            codes,
+            [
+                "film_cast_source_invalid",
+                "film_cast_size_missing",
+                "film_shots_invalid"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_script_must_size_its_cast_and_keep_every_shot_moving() {
+        let mut script = script();
+        script.cast[1].size = 0.0;
+        script.shots[0].cues[0].motion = String::new();
+        script.shots[0].scenery = vec!["graves".into(), "volcano".into()];
+        script.shots[0].effect = "confetti".into();
+        script.shots[1].transition = "wipe".into();
+        script.shots[1].cues[1].start = 0.7;
+        script.shots[1].cues[1].end = 0.4;
+        script.shots[1].cues[1].motion = "float".into();
+        let found: Vec<(&str, String)> = check(&script, &library(), None)
+            .into_iter()
+            .map(|i| (i.code, i.field))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("film_cast_size_missing", "cast.1.size".to_string()),
+                ("film_scenery_unknown", "shots.0.scenery.1".to_string()),
+                ("film_effect_unknown", "shots.0.effect".to_string()),
+                ("film_transition_unknown", "shots.1.transition".to_string()),
+                (
+                    "film_cue_timing_invalid",
+                    "shots.1.cues.1.start".to_string()
+                ),
+                ("film_shot_still", "shots.0.cues".to_string()),
+            ]
+        );
+        let mut huge = self::script();
+        huge.cast[0].size = 400.0;
+        assert_eq!(
+            check(&huge, &library(), None)[0].code,
+            "film_cast_size_invalid"
+        );
+    }
+
+    #[test]
+    fn a_film_is_counted_and_its_render_size_budgeted() {
+        let script = script();
+        let cast = BTreeMap::new();
+        let asset = build(&script, &cast, "id".into(), "2026-01-01T00:00:00Z");
+        let counted = stats(asset.film.as_ref().unwrap());
+        assert_eq!(
+            (counted.seconds, counted.shots, counted.cast, counted.cues),
+            (8.0, 2, 2, 3)
+        );
+        assert_eq!((counted.moving_cues, counted.most_performers), (3, 13));
+        let budget = render_estimates(30.0);
+        let full_hd = budget.iter().find(|entry| entry.name == "1080p30").unwrap();
+        assert_eq!(full_hd.frames, 900);
+        assert_eq!(full_hd.raw_bytes, 900 * 1920 * 1080 * 3);
+        assert_eq!(
+            (full_hd.low_bytes, full_hd.high_bytes),
+            (7_500_000, 30_000_000)
+        );
     }
 
     #[test]
@@ -669,6 +948,8 @@ mod tests {
             "hair-topknot",
             "torus",
             "backdrop: day",
+            "scenery: hills",
+            "Sizes are real",
             "The film is silent",
         ] {
             assert!(text.contains(needle), "prompt lacks {needle}");

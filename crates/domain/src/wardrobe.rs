@@ -68,6 +68,8 @@ pub struct Starter {
     pub slug: String,
     pub name: String,
     pub words: String,
+    /// What the character is, for someone choosing a cast. Empty means the words say it.
+    pub note: String,
     pub skin: String,
     pub hair: Vec<String>,
     pub build: i8,
