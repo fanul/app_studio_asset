@@ -13,5 +13,6 @@ pub mod manifest;
 pub mod media;
 pub mod relations;
 pub mod stage;
+pub mod staging;
 pub mod validation;
 pub mod versioning;

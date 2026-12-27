@@ -1,0 +1,307 @@
+//! Acceptance checks against real SQLite and filesystem storage.
+
+mod common;
+
+use application::assets::NewAsset;
+use application::error::AppError;
+use application::generation::RandomizeRequest;
+use application::relations::AttachRequest;
+use common::*;
+use domain::assets::{Filter, Tab};
+use domain::generation::{GenerateRequest, Scope};
+use domain::manifest::{AssetType, ReferenceImage, Status, Transform, Variant, View};
+use domain::stage::{Action, ActionType, Actor, Bounds, Obstacle, PathKind, Point, StageTransform, Track};
+use domain::validation::Severity;
+use domain::versioning::SnapshotReason;
+use serde_json::json;
+
+fn codes(issues: &[domain::validation::Issue], severity: Severity) -> Vec<&'static str> {
+    issues.iter().filter(|issue| issue.severity == severity).map(|issue| issue.code).collect()
+}
+
+#[tokio::test]
+async fn character_and_item_are_created_from_a_manifest_and_survive_a_restart() {
+    let dir = temp_dir("restart");
+    let (hero_id, crate_id) = {
+        let studio = open(&dir).await;
+        let mut hero = create(&studio, AssetType::Character, "Field Medic").await;
+        hero.description = "Calm under pressure".into();
+        hero.tags.push("profession:medical".into());
+        hero.consistency.immutable_identity_traits = vec!["red cross armband".into()];
+        hero.character.as_mut().unwrap().hair = "short black".into();
+        let hero = studio.update(&ctx(), &hero.id.clone(), hero).await.unwrap().asset;
+        let hero = studio.save(&ctx(), &hero.id).await.unwrap().asset;
+        assert_eq!(hero.version, 1);
+        let item = create(&studio, AssetType::Item, "Supply Crate").await;
+        assert!(item.item.is_some() && item.character.is_none());
+        (hero.id, item.id)
+    };
+
+    let studio = open(&dir).await; // "restart": same directory, new process state
+    let hero = studio.get(&hero_id).await.unwrap().asset;
+    assert_eq!((hero.name.as_str(), hero.version, hero.slug.as_str()), ("Field Medic", 1, "field-medic"));
+    assert_eq!(hero.character.unwrap().hair, "short black");
+    assert!(hero.tags.contains(&"profession:medical".to_string()) && hero.tags.contains(&"type:character".to_string()));
+    assert_eq!(studio.get(&crate_id).await.unwrap().asset.asset_type, AssetType::Item);
+    assert_eq!(studio.history(&hero_id).await.unwrap().len(), 1);
+    assert!(studio.audit_trail(50).await.unwrap().iter().any(|entry| entry.action == "asset.save" && entry.entity_id == hero_id));
+}
+
+#[tokio::test]
+async fn six_reference_views_are_stored() {
+    let dir = temp_dir("views");
+    let studio = open(&dir).await;
+    let mut hero = create(&studio, AssetType::Character, "Turnaround").await;
+    for view in View::ALL {
+        let file = studio.upload(&ctx(), &format!("{}.svg", view.as_str()), &svg(view.as_str())).await.unwrap();
+        hero.reference_images.push(ReferenceImage { view: *view, file });
+    }
+    hero.thumbnail = Some(hero.reference_images[0].file.clone());
+    let saved = studio.update(&ctx(), &hero.id.clone(), hero).await.unwrap();
+    assert_eq!(saved.asset.reference_images.len(), 6);
+    let warnings = codes(&saved.issues, Severity::Warning);
+    assert!(!warnings.contains(&"turnaround_incomplete") && !warnings.contains(&"references_missing"));
+    assert!(!codes(&saved.issues, Severity::Error).contains(&"file_missing"));
+    for image in &saved.asset.reference_images {
+        assert_eq!(studio.media(&image.file.file_name()).await.unwrap(), svg(image.view.as_str()));
+    }
+
+    // Uploads are checked at the boundary.
+    assert!(matches!(studio.upload(&ctx(), "shell.svg", b"#!/bin/sh").await, Err(AppError::Media(_))));
+    assert!(matches!(studio.upload(&ctx(), "fake.png", &svg("x")).await, Err(AppError::Media(_))));
+}
+
+#[tokio::test]
+async fn search_filters_tabs_and_soft_delete() {
+    let dir = temp_dir("search");
+    let studio = open(&dir).await;
+    let mut medic = create(&studio, AssetType::Character, "Field Medic").await;
+    medic.tags.push("profession:medical".into());
+    medic.free_tags.push("starter".into());
+    let medic = studio.update(&ctx(), &medic.id.clone(), medic).await.unwrap().asset;
+    let sword = create(&studio, AssetType::Item, "Iron Sword").await;
+
+    let search = async |filter: Filter| -> Vec<String> { studio.list(&filter, false).await.unwrap().into_iter().map(|view| view.asset.name).collect() };
+    assert_eq!(search(Filter { q: "medic".into(), ..Filter::default() }).await, vec!["Field Medic"]);
+    assert_eq!(search(Filter { q: "profession:medical".into(), ..Filter::default() }).await, vec!["Field Medic"]);
+    assert_eq!(search(Filter { q: "medis".into(), ..Filter::default() }).await, vec!["Field Medic"]); // Indonesian alias
+    assert_eq!(search(Filter { q: "starter".into(), ..Filter::default() }).await, vec!["Field Medic"]);
+    assert_eq!(search(Filter { asset_type: Some(AssetType::Item), ..Filter::default() }).await, vec!["Iron Sword"]);
+    assert_eq!(search(Filter { status: Some(Status::Approved), ..Filter::default() }).await, Vec::<String>::new());
+    assert_eq!(search(Filter { tab: Tab::Saved, ..Filter::default() }).await, Vec::<String>::new());
+    assert_eq!(studio.suggest_tags("prof").await.unwrap(), vec!["profession:", "profession:medical"]);
+
+    studio.delete(&ctx(), &sword.id).await.unwrap();
+    assert_eq!(search(Filter::default()).await, vec!["Field Medic"]);
+    assert!(matches!(studio.get(&sword.id).await, Err(AppError::NotFound(_))));
+    assert_eq!(studio.list(&Filter::default(), true).await.unwrap().len(), 1);
+    studio.restore(&ctx(), &sword.id).await.unwrap();
+    assert_eq!(search(Filter::default()).await.len(), 2);
+    assert_eq!(studio.get(&medic.id).await.unwrap().asset.name, "Field Medic");
+}
+
+#[tokio::test]
+async fn variant_is_a_delta_not_a_copy() {
+    let dir = temp_dir("variant");
+    let studio = open(&dir).await;
+    let mut sword = create(&studio, AssetType::Item, "Iron Sword").await;
+    sword.palette = vec!["#888888".into()];
+    let whole_parent = serde_json::to_value(&sword).unwrap();
+    let mut overrides = whole_parent.clone(); // a client that sends the entire parent back
+    overrides["palette"] = json!(["#aa5522"]);
+    overrides["item"]["material"] = json!("rusted iron");
+    sword.variants.push(Variant { id: "rusty".into(), name: "Rusty".into(), overrides, ..Variant::default() });
+    let sword = studio.update(&ctx(), &sword.id.clone(), sword).await.unwrap().asset;
+
+    assert_eq!(sword.variants[0].overrides, json!({ "palette": ["#aa5522"], "item": { "material": "rusted iron" } }));
+    assert_eq!(sword.variants[0].parent_asset_id, sword.id);
+    let resolved = sword.resolve_variant("rusty").unwrap();
+    assert_eq!(resolved.palette, vec!["#aa5522"]);
+    assert_eq!(resolved.item.unwrap().material, "rusted iron");
+    assert_eq!(studio.list(&Filter { tab: Tab::Variants, ..Filter::default() }, false).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn locked_fields_do_not_change_on_regenerate_or_randomize() {
+    let dir = temp_dir("locks");
+    let studio = open(&dir).await;
+    let mut hero = generated(&studio, AssetType::Character, "Hero", "a brave explorer", 1).await;
+    hero.locks = vec!["identity".into(), "palette".into()];
+    let hero = studio.update(&ctx(), &hero.id.clone(), hero).await.unwrap().asset;
+
+    let request = GenerateRequest { asset_id: Some(hero.id.clone()), asset_type: AssetType::Character, prompt: "a tired mage".into(), seed: 777, variants: 3, ..GenerateRequest::default() };
+    let candidates = studio.generate(&ctx(), request).await.unwrap();
+    assert_eq!(candidates.len(), 3);
+    // Generating never touches the asset itself.
+    assert_eq!(studio.get(&hero.id).await.unwrap().asset, hero);
+    for candidate in &candidates {
+        assert_eq!(candidate.proposed.palette, hero.palette);
+        assert_eq!(candidate.skipped_locked, vec!["identity", "palette"]);
+        assert!(candidate.composed_prompt.starts_with("[1 identity/style]"));
+    }
+    assert_ne!(candidates[0].proposed.description, candidates[1].proposed.description);
+
+    let approved = studio.approve(&ctx(), &candidates[1].id).await.unwrap().asset;
+    assert_eq!(approved.palette, hero.palette);
+    assert_eq!(approved.consistency.immutable_identity_traits, hero.consistency.immutable_identity_traits);
+    assert_eq!(approved.character.as_ref().unwrap().hair, hero.character.as_ref().unwrap().hair);
+    assert_ne!(approved.description, hero.description);
+    assert_eq!(approved.seed, Some(778));
+    assert_eq!(approved.prompt_history.last().unwrap().prompt, "a tired mage");
+    assert_eq!(studio.history(&hero.id).await.unwrap()[0].reason, SnapshotReason::PreGenerate);
+    assert!(matches!(studio.approve(&ctx(), &candidates[1].id).await, Err(AppError::Invalid(_))));
+
+    // Promote keeps the proposal as a variant and leaves the asset alone.
+    let promoted = studio.promote(&ctx(), &candidates[2].id).await.unwrap().asset;
+    assert_eq!(promoted.description, approved.description);
+    assert_eq!(promoted.variants.len(), 1);
+    assert!(promoted.variants[0].overrides.get("palette").is_none());
+
+    // Randomize of the whole asset: locked components still do not move.
+    let randomized = studio.randomize(&ctx(), &hero.id, RandomizeRequest { scope: Scope::Entire, component: None, seed: Some(4242) }).await.unwrap().asset;
+    assert_eq!(randomized.palette, hero.palette);
+    assert_eq!(randomized.consistency.immutable_identity_traits, hero.consistency.immutable_identity_traits);
+    // Randomizing exactly the locked component changes nothing in it.
+    let request = RandomizeRequest { scope: Scope::Component, component: Some("palette".into()), seed: Some(5) };
+    assert_eq!(studio.randomize(&ctx(), &hero.id, request).await.unwrap().asset.palette, hero.palette);
+}
+
+#[tokio::test]
+async fn item_attaches_to_a_hand_slot_with_a_saved_offset() {
+    let dir = temp_dir("attach");
+    let studio = open(&dir).await;
+    let hero = generated(&studio, AssetType::Character, "Hero", "knight", 2).await;
+    let sword = generated(&studio, AssetType::Item, "Sword", "sword", 3).await;
+    let offset = Transform { x: 0.03, y: -0.02, rotation: 20.0, scale: 1.2 };
+    let request = AttachRequest { item_asset_id: sword.id.clone(), slot: "right-hand".into(), anchor: "right-hand".into(), offset };
+    studio.attach(&ctx(), &hero.id, request).await.unwrap();
+
+    let stored = studio.get(&hero.id).await.unwrap();
+    let attachment = &stored.asset.attachments[0];
+    assert_eq!((attachment.slot.as_str(), attachment.anchor.as_str(), attachment.offset), ("right-hand", "right-hand", offset));
+    assert_eq!(attachment.item_asset_id, sword.id);
+    assert!(stored.asset.dependencies.iter().any(|dependency| dependency.asset_id == sword.id));
+    assert!(!codes(&stored.issues, Severity::Error).contains(&"dependency_unresolved"));
+
+    // Deleting the item leaves a dangling relation, which the quality gate reports.
+    studio.delete(&ctx(), &sword.id).await.unwrap();
+    assert!(codes(&studio.validate(&hero.id).await.unwrap(), Severity::Error).contains(&"dependency_unresolved"));
+    studio.restore(&ctx(), &sword.id).await.unwrap();
+
+    let bad = AttachRequest { item_asset_id: sword.id.clone(), slot: "tail".into(), anchor: "right-hand".into(), offset };
+    assert!(matches!(studio.attach(&ctx(), &hero.id, bad).await, Err(AppError::Relation(_))));
+    let attachment_id = stored.asset.attachments[0].id.clone();
+    assert!(studio.detach(&ctx(), &hero.id, &attachment_id).await.unwrap().asset.attachments.is_empty());
+}
+
+#[tokio::test]
+async fn quality_gate_blocks_publish_and_export_on_errors() {
+    let dir = temp_dir("gate");
+    let studio = open(&dir).await;
+    let item = create(&studio, AssetType::Item, "Bare Item").await;
+    let errors = codes(&studio.validate(&item.id).await.unwrap(), Severity::Error);
+    assert!(errors.contains(&"item_anchor_missing") && errors.contains(&"license_missing"), "{errors:?}");
+    assert!(matches!(studio.publish(&ctx(), &item.id).await, Err(AppError::Validation(_))));
+    assert!(matches!(studio.export_asset(&ctx(), &item.id).await, Err(AppError::Validation(_))));
+
+    // A complete asset passes: warnings alone never block.
+    let sword = generated(&studio, AssetType::Item, "Sword", "sword", 3).await;
+    let issues = studio.validate(&sword.id).await.unwrap();
+    assert_eq!(codes(&issues, Severity::Error), Vec::<&str>::new());
+    assert!(codes(&issues, Severity::Warning).contains(&"status_not_approved"));
+    let published = studio.publish(&ctx(), &sword.id).await.unwrap().asset;
+    assert_eq!((published.status, published.version), (Status::Approved, 1));
+    assert!(published.tags.contains(&"status:approved".to_string()));
+}
+
+#[tokio::test]
+async fn history_diff_and_restore() {
+    let dir = temp_dir("history");
+    let studio = open(&dir).await;
+    let mut item = create(&studio, AssetType::Item, "Lamp").await;
+    studio.save(&ctx(), &item.id).await.unwrap();
+    item.description = "Brass lamp".into();
+    item.version = 99; // identity fields in an autosave body are ignored
+    let item = studio.update(&ctx(), &item.id.clone(), item).await.unwrap().asset;
+    assert_eq!(item.version, 1);
+    let history = studio.history(&item.id).await.unwrap();
+    let changes = studio.diff(&item.id, &history[0].id, "current").await.unwrap();
+    assert_eq!(changes.iter().map(|change| change.path.as_str()).collect::<Vec<_>>(), vec!["/description", "/updated_at"]);
+
+    let restored = studio.restore_snapshot(&ctx(), &item.id, &history[0].id).await.unwrap().asset;
+    assert_eq!(restored.description, "");
+    let reasons: Vec<SnapshotReason> = studio.history(&item.id).await.unwrap().iter().map(|snapshot| snapshot.reason).collect();
+    assert_eq!(reasons, vec![SnapshotReason::PreRestore, SnapshotReason::Save]);
+}
+
+#[tokio::test]
+async fn templates_are_seeded_once_and_can_be_instantiated() {
+    let dir = temp_dir("templates");
+    let studio = open(&dir).await;
+    assert_eq!(studio.seed_templates(&ctx()).await.unwrap(), 3);
+    assert_eq!(studio.seed_templates(&ctx()).await.unwrap(), 0);
+    let templates = studio.list(&Filter { tab: Tab::Templates, ..Filter::default() }, false).await.unwrap();
+    assert_eq!(templates.len(), 3);
+    let template = templates.iter().find(|view| view.asset.asset_type == AssetType::Character).unwrap();
+    assert_eq!(template.asset.reference_images.len(), 6);
+    let new = NewAsset { asset_type: AssetType::Character, name: "My Hero".into(), template_id: Some(template.asset.id.clone()) };
+    let hero = studio.create(&ctx(), new).await.unwrap().asset;
+    assert!(hero.id != template.asset.id && !hero.template && hero.version == 0);
+    assert_eq!(hero.palette, template.asset.palette);
+}
+
+#[tokio::test]
+async fn stage_drag_drop_paths_jump_and_deterministic_playback() {
+    let dir = temp_dir("stage");
+    let studio = open(&dir).await;
+    let hero = generated(&studio, AssetType::Character, "Hero", "explorer", 2).await;
+    let crate_item = generated(&studio, AssetType::Item, "Crate", "wooden crate", 5).await;
+    let created = studio.create_stage(&ctx(), "Crate Jump").await.unwrap().stage;
+
+    // Drop a saved character and a crate (as obstacle), then drag the character.
+    let mut stage = created.clone();
+    stage.actors.push(Actor { id: "hero".into(), asset_id: hero.id.clone(), transform: StageTransform { x: 100.0, y: 500.0, ..Default::default() }, ..Default::default() });
+    stage.obstacles.push(Obstacle {
+        id: "crate".into(),
+        asset_id: crate_item.id.clone(),
+        transform: StageTransform { x: 400.0, y: 500.0, ..Default::default() },
+        collision_bounds: Bounds { x: -30.0, y: -60.0, width: 60.0, height: 60.0 },
+        ..Default::default()
+    });
+    stage.actors[0].transform.x = 140.0; // moved by drag
+    let point = |x: f64, y: f64| Point { x, y };
+    let walk = Action { id: "walk".into(), action_type: ActionType::Move, duration_ticks: 30, control_points: vec![point(300.0, 500.0)], ..Default::default() };
+    let jump = Action { id: "jump".into(), action_type: ActionType::Jump, duration_ticks: 24, control_points: vec![point(400.0, 470.0), point(520.0, 500.0)], ..Default::default() };
+    stage.tracks.push(Track { actor_id: "hero".into(), actions: vec![walk, jump] });
+
+    let saved = studio.update_stage(&ctx(), &created.id, stage.clone()).await.unwrap();
+    assert_eq!(saved.stage.actors[0].transform.x, 140.0);
+    assert_eq!(saved.stage.actors[0].asset_version, hero.version);
+    // The low arc clips the crate: the planner warns.
+    assert!(saved.simulation.warnings.iter().any(|warning| warning.code == domain::stage::WarningCode::ArcIntersectsObstacle));
+
+    // Drag the apex up, and bend the walk into a Bezier curve.
+    let mut stage = saved.stage.clone();
+    stage.tracks[0].actions[1].control_points[0] = point(400.0, 380.0);
+    stage.tracks[0].actions[0].path = PathKind::Bezier;
+    stage.tracks[0].actions[0].control_points = vec![point(180.0, 420.0), point(260.0, 420.0), point(300.0, 500.0)];
+    let saved = studio.update_stage(&ctx(), &created.id, stage).await.unwrap();
+    let intersections = saved.simulation.warnings.iter().filter(|warning| warning.code == domain::stage::WarningCode::ArcIntersectsObstacle).count();
+    assert_eq!(intersections, 0);
+
+    // Same manifest, seed and tick rate: identical state on every tick.
+    let first = studio.simulate(&saved.stage).await.unwrap();
+    let second = studio.simulate(&saved.stage).await.unwrap();
+    assert_eq!(first, second);
+    assert_eq!(first.total_ticks, 54);
+    let last = &first.frames.last().unwrap().actors[0];
+    assert_eq!((last.x, last.y), (520.0, 500.0));
+    assert_eq!(saved.stage.final_state.as_ref().unwrap().digest, first.digest);
+
+    // Stored: a restart reproduces the same replay.
+    drop(studio);
+    let reopened = open(&dir).await;
+    let again = reopened.stage(&created.id).await.unwrap();
+    assert_eq!(again.simulation.digest, first.digest);
+    assert_eq!(reopened.save_stage(&ctx(), &created.id).await.unwrap().stage.version, 1);
+}

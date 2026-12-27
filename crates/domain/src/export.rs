@@ -4,11 +4,12 @@
 //! what their manifest contains. Output is a pure function of its input (same manifest and
 //! media in, byte-identical files out), built from small versioned templates.
 
+use crate::assets::is_safe_slug;
 use crate::manifest::{Asset, MediaFile, SCHEMA_VERSION, Source};
 use crate::media::{self, sha256_hex};
 use crate::stage::{self, Stage};
+use crate::staging;
 use crate::versioning::{canonical_json, checksum};
-use crate::assets::is_safe_slug;
 use std::collections::BTreeMap;
 
 /// Bump when a template changes shape; old exports stay importable by `SCHEMA_VERSION`.
@@ -258,17 +259,6 @@ pub fn parse_asset_package(files: &Files) -> Result<Imported, ExportError> {
     Ok(Imported { asset, media: blobs })
 }
 
-/// Clips each actor can play, from its asset or the variant it uses.
-pub fn stage_capabilities(stage: &Stage, assets: &[Asset]) -> BTreeMap<String, Vec<String>> {
-    let mut capabilities = BTreeMap::new();
-    for actor in &stage.actors {
-        let Some(asset) = assets.iter().find(|asset| asset.id == actor.asset_id) else { continue };
-        let variant = actor.variant_id.as_deref().and_then(|id| asset.resolve_variant(id));
-        capabilities.insert(actor.id.clone(), variant.as_ref().unwrap_or(asset).animation_capabilities());
-    }
-    capabilities
-}
-
 /// Builds the standalone crate for a stage: its manifest, the assets it uses, and the
 /// playback library. The recorded final state is what the exported replay test asserts.
 pub fn stage_package(stage: &Stage, assets: &[(Asset, Vec<MediaBlob>)]) -> Result<Package, ExportError> {
@@ -280,7 +270,7 @@ pub fn stage_package(stage: &Stage, assets: &[(Asset, Vec<MediaBlob>)]) -> Resul
         }
     }
     let simulation =
-        stage::simulate(stage, &stage_capabilities(stage, &manifests)).map_err(|error| ExportError::InvalidStage(error.to_string()))?;
+        stage::simulate(stage, &staging::capabilities(stage, &manifests)).map_err(|error| ExportError::InvalidStage(error.to_string()))?;
     let mut recorded = stage.clone();
     recorded.final_state = Some(simulation.final_state());
 
