@@ -215,6 +215,9 @@ pub fn router(app: App, llm: Arc<LlmGateway>) -> Router {
         .route("/llm", get(llm_status).put(llm_update))
         .route("/llm/models", get(llm_models))
         .route("/llm/recipes", post(llm_recipe))
+        .route("/films", post(create_film))
+        .route("/films/prompt", get(film_prompt))
+        .route("/llm/films", post(llm_film))
         .route("/recipes", post(create_from_recipe))
         .route("/recipes/prompt", get(recipe_prompt))
         .route("/assets/{id}/recipe", get(recipe_of))
@@ -413,6 +416,79 @@ async fn wardrobe_random(
     Json(request): Json<application::wardrobe::RandomRequest>,
 ) -> ApiResult<application::wardrobe::RandomLook> {
     Ok(Json(application::wardrobe::random(request)?))
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct FilmParams {
+    idea: String,
+    seconds: f64,
+    /// Overrides the model in the settings for this one request.
+    model: Option<String>,
+}
+
+impl Default for FilmParams {
+    fn default() -> Self {
+        Self {
+            idea: String::new(),
+            seconds: 30.0,
+            model: None,
+        }
+    }
+}
+
+/// The screenwriter's prompt for an idea: the method, the library's cast and the format.
+async fn film_prompt(State(app): State<App>, Query(params): Query<FilmParams>) -> ApiResult<Value> {
+    let prompt = app.film_prompt(&params.idea, params.seconds).await?;
+    Ok(Json(json!({ "prompt": prompt })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct FilmTarget {
+    /// The running time that was asked for, when the script should be held to it.
+    seconds: Option<f64>,
+}
+
+async fn create_film(
+    State(app): State<App>,
+    Extension(ctx): Extension<Ctx>,
+    Query(target): Query<FilmTarget>,
+    Json(script): Json<domain::film::FilmScript>,
+) -> Result<Response, ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(app.create_film(&ctx, script, target.seconds).await?),
+    )
+        .into_response())
+}
+
+/// Has the connected model write a film script for the idea and creates the film.
+async fn llm_film(
+    State(app): State<App>,
+    Extension(llm): Extension<Arc<LlmGateway>>,
+    Extension(ctx): Extension<Ctx>,
+    Json(request): Json<FilmParams>,
+) -> Result<Response, ApiError> {
+    let model = llm
+        .model(request.model.as_deref())
+        .map_err(AppError::from)?;
+    let started = Instant::now();
+    let written = app
+        .create_film_with_model(&ctx, &model, &request.idea, request.seconds)
+        .await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match &written {
+        Ok(done) => {
+            tracing::info!(model = %done.model, attempts = done.attempts, elapsed_ms, "a model wrote a film")
+        }
+        Err(error) => tracing::warn!(
+            code = error.code(),
+            elapsed_ms,
+            "a model could not write a film"
+        ),
+    }
+    Ok((StatusCode::CREATED, Json(written?)).into_response())
 }
 
 /// The connection to the language model, without its key.

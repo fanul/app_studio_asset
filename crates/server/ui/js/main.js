@@ -13,6 +13,7 @@ import { initLibrary, libraryActions } from './library.js';
 import { initStage, stageActions } from './stage.js';
 import { loadCatalog, wardrobeActions } from './wardrobe.js';
 import { initViewport, viewportActions, captureReference } from './viewport.js';
+import { initFilm, filmActions } from './film.js';
 import { prefs, setPref } from './prefs.js';
 import { play } from './sound.js';
 
@@ -41,13 +42,24 @@ function renderRail() {
   const item = (key, iconName, current, onClick) => h('li', {}, h('button', { class: 'rail-item', type: 'button', 'aria-current': current ? 'page' : null, onClick }, icon(iconName, 24), h('span', { text: t(`rail.${key}`) })));
   add(rail,
     h('ul', {}, rails().map(([key, iconName]) => item(key, iconName, state.mode === 'assets' && state.rail === key, () => run('rail.set', key)))),
-    h('ul', { class: 'rail-end' }, item('stage', 'stage', state.mode === 'stage', () => run('mode.set', 'stage'))));
+    h('ul', { class: 'rail-end' },
+      item('stage', 'stage', state.mode === 'stage', () => run('mode.set', 'stage')),
+      item('film', 'play_animation', state.mode === 'film', () => run('mode.set', 'film'))));
 }
 
 function renderHeader() {
   const stage = state.mode === 'stage';
-  const doc = stage ? state.stage : state.asset;
   const title = clear($('#doc-title'));
+  if (state.mode === 'film') {
+    // A film has nothing to undo or save: it is written whole and played.
+    const film = state.film.asset;
+    add(title, film
+      ? [h('h1', { text: film.name }), h('span', { class: 'muted', text: t('film.title_meta', { seconds: Math.round(film.film.shots.reduce((sum, shot) => sum + shot.seconds, 0)), shots: film.film.shots.length }) })]
+      : h('h1', { class: 'muted', text: t('film.none_open') }));
+    add(clear($('#header-actions')), h('button', { class: 'btn btn-light btn-icon', type: 'button', 'aria-pressed': String(prefs.sound), 'aria-label': t(prefs.sound ? 'header.sound_on' : 'header.sound_off'), title: t(prefs.sound ? 'header.sound_on' : 'header.sound_off'), onClick: () => run('sound.toggle') }, icon(prefs.sound ? 'sound' : 'mute', 20)));
+    return;
+  }
+  const doc = stage ? state.stage : state.asset;
   // In the figure editor the name sits on the stage itself; the header names the document elsewhere.
   if (stage || state.shape === 'board') {
     add(title, doc
@@ -74,6 +86,10 @@ function renderHints() {
   const hint = (caps, labelKey) => h('li', {}, key(...caps), h('span', { text: t(labelKey) }));
   const mod = MAC ? '⌘' : 'Ctrl';
   if (state.mode === 'stage') { add(bar, h('p', { text: t('statusbar.keys_stage') })); return; }
+  if (state.mode === 'film') {
+    add(bar, h('ul', { 'aria-label': t('hints.label') }, hint([t('hints.space')], 'hints.play'), hint(['←', '→'], 'hints.shot'), hint(['0'], 'hints.start')));
+    return;
+  }
   add(bar, h('ul', { 'aria-label': t('hints.label') },
     hint([t('hints.arrows')], 'hints.move'),
     hint(['Enter'], 'hints.pick'),
@@ -144,7 +160,7 @@ function registerActions() {
     },
     'asset.open': (id) => guarded(async () => { await openAsset(id); opened(); }),
     // A template is a starting point, never edited in place: picking one makes a copy.
-    'library.pick': (asset) => (asset.template ? run('asset.create', { type: asset.type, name: asset.name, template_id: asset.id }) : run('asset.open', asset.id)),
+    'library.pick': (asset) => (asset.film ? run('film.open', asset.id) : asset.template ? run('asset.create', { type: asset.type, name: asset.name, template_id: asset.id }) : run('asset.open', asset.id)),
     'character.new': () => run('asset.create', { type: 'character', name: t('library.new_character_name'), template_id: null }),
     'variant.open': ({ assetId, variantId }) => guarded(async () => {
       await openAsset(assetId);
@@ -276,6 +292,7 @@ function registerActions() {
     ...libraryActions,
     ...viewportActions,
     ...wardrobeActions({ guarded }),
+    ...filmActions({ guarded }),
     ...stageActions({ guarded, showExport, reportBlocked }),
   };
   for (const [name, action] of Object.entries(actions)) register(name, action);
@@ -314,6 +331,13 @@ function bindKeyboard() {
     if (mod && key === 'y') { event.preventDefault(); run('redo'); return; }
     if (state.mode === 'stage') { run('stage.key', event); return; }
     if (mod || event.altKey) return;
+    if (state.mode === 'film') {
+      if (event.key === ' ' && event.target.tagName !== 'BUTTON') { event.preventDefault(); run('film.toggle'); }
+      else if (event.key === 'ArrowRight') run('film.step', 1);
+      else if (event.key === 'ArrowLeft') run('film.step', -1);
+      else if (event.key === '0' || event.key === 'Home') run('film.seek', 0);
+      return;
+    }
     const figure = state.shape !== 'board';
     if (arrows[event.key] && !event.target.closest('.board, .seg, .slots, .swatch-grid')) { if (moveTile(...arrows[event.key])) event.preventDefault(); return; }
     if (key === 'q') run('rail.step', -1);
@@ -337,8 +361,9 @@ async function boot() {
   initLibrary();
   initStage();
   initViewport();
+  initFilm();
   on(['rail', 'mode', 'lang', 'asset'], renderRail);
-  on(['asset', 'stage', 'mode', 'lang', 'status', 'view', 'shape'], renderHeader);
+  on(['asset', 'stage', 'mode', 'lang', 'status', 'view', 'shape', 'film'], renderHeader);
   on(['mode', 'lang'], renderHints);
   on('lang', () => apply(document));
   on('error', ({ error }) => (error.code ? toastError(error) : toast(t('error.unexpected'), 'error')));

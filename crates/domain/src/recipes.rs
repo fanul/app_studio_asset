@@ -58,7 +58,7 @@ fn completed(look: &Look) -> Look {
     look
 }
 
-fn issue(code: &'static str, field: &str, detail: &str) -> Issue {
+pub(crate) fn issue(code: &'static str, field: &str, detail: &str) -> Issue {
     Issue {
         code,
         severity: Severity::Error,
@@ -207,7 +207,7 @@ fn id_line(out: &mut String, label: &str, entries: &[Named]) {
     let _ = writeln!(out, "{label}: {}", ids.join(", "));
 }
 
-fn character_ids(out: &mut String, catalog: &Catalog) {
+pub(crate) fn character_ids(out: &mut String, catalog: &Catalog) {
     id_line(out, "hair", &catalog.hair);
     id_line(out, "face.eyes", &catalog.eyes);
     id_line(out, "face.nose", &catalog.noses);
@@ -258,7 +258,7 @@ const CHARACTER_FORMAT: &str = r##"{
   }
 }"##;
 
-const CHARACTER_RULES: &str = "\
+pub(crate) const CHARACTER_RULES: &str = "\
 - Use only the ids listed below. Any other id is rejected.
 - A slot holds one part and a part fits only its own slot. Leave a slot out to keep it empty.
 - \"hair\" may be null for a bald head. \"motion\" may be \"\" for a figure that stands still.
@@ -267,7 +267,7 @@ const CHARACTER_RULES: &str = "\
 - Describe the person, not only the clothes: choose build, face shapes and marks that fit.
 - When the request names something the catalogue lacks, use the nearest parts and say so in \"description\".";
 
-const MODEL_RULES: &str = "\
+pub(crate) const MODEL_RULES: &str = "\
 - One unit is half a person: a character stands 2 units tall.
 - The ground is y = 0, +y is up, +z faces the viewer, +x is to the viewer's right.
 - Stand the object on the ground and centre it on x = 0, z = 0.
@@ -348,6 +348,11 @@ pub const MAX_ANSWER_BYTES: usize = 200_000;
 /// however they are asked not to, so the object is taken from the first `{` to the
 /// last `}` and everything around it is ignored.
 pub fn parse(answer: &str) -> Option<Recipe> {
+    object_in(answer)
+}
+
+/// The JSON object inside a model's answer, read as `T`.
+pub(crate) fn object_in<T: serde::de::DeserializeOwned>(answer: &str) -> Option<T> {
     if answer.len() > MAX_ANSWER_BYTES {
         return None;
     }

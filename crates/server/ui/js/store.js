@@ -10,7 +10,7 @@ const clone = (value) => (value === null || value === undefined ? value : struct
 
 export const state = {
   meta: null,
-  mode: 'assets', // 'assets' | 'stage'
+  mode: 'assets', // 'assets' | 'stage' | 'film'
   rail: 'library', // 'library' | 'wear' | 'motion' | 'face' | 'files' | 'validate'
   // figure editor
   shape: '3d', // what the stage shows: '3d' | 'paper' | 'both' | 'board'
@@ -24,6 +24,8 @@ export const state = {
   compose: { text: '', result: '', missed: false },
   recipe: { brief: '', type: 'character', prompt: '', answer: '', issues: [], error: '' },
   folds: new Set(), // ids of the open collapsible sections
+  // the film page: the open film asset and the idea being written
+  film: { asset: null, idea: '', seconds: 30, busy: false, note: '', issues: [], prompt: '', answer: '' },
   // the connected language model: status never holds the key
   llm: { status: null, models: [], modelsState: 'idle', modelsError: '', busy: false, done: false, note: '' },
   // library

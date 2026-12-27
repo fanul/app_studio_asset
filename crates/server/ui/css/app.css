@@ -64,7 +64,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--inset); 
 /* ---------- shell ---------- */
 .shell { display: grid; height: 100dvh; grid-template-columns: minmax(0, 1fr) 88px 400px; grid-template-rows: 68px minmax(0, 1fr) 38px; grid-template-areas: "top rail panel" "work rail panel" "foot foot foot"; }
 .shell[data-mode="stage"] { grid-template-columns: 304px minmax(0, 1fr) 88px 340px; grid-template-areas: "top top rail side" "panel work rail side" "foot foot foot foot"; }
-.shell[data-mode="assets"] .side { display: none; }
+.shell[data-mode="assets"] .side, .shell[data-mode="film"] .side { display: none; }
 
 .topbar { grid-area: top; display: flex; align-items: center; gap: 16px; padding: 0 24px; min-width: 0; background: var(--surface); border-bottom: 2px solid var(--border); }
 .brand { display: flex; align-items: center; gap: 10px; flex: none; }
@@ -78,14 +78,16 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--inset); 
 .toolbar { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 
 .workspace { grid-area: work; position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--page); }
-.studio, .canvas, .stage-overlay { position: absolute; inset: 0; }
+.studio, .canvas, .stage-overlay, .film { position: absolute; inset: 0; }
 .canvas { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .stage-overlay { pointer-events: none; }
 .stage-overlay > * { pointer-events: auto; }
 .shell[data-mode="assets"]:not([data-shape="board"]) .canvas,
 .shell[data-shape="board"] .studio,
 .shell[data-mode="stage"] .studio,
-.shell[data-mode="stage"] .stage-overlay { display: none; }
+.shell[data-mode="stage"] .stage-overlay,
+.shell[data-mode="film"] :is(.studio, .canvas, .stage-overlay),
+.shell:not([data-mode="film"]) .film { display: none; }
 
 /* The figure editor: header and stage share one coloured backdrop. */
 .shell[data-mode="assets"]:not([data-shape="board"]) :is(.topbar, .workspace) { background: var(--stage-bg); color: var(--stage-ink); border-bottom-color: transparent; }
@@ -133,6 +135,49 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--inset); 
 .panel-title { font: 600 20px/1.2 var(--display); letter-spacing: -0.01em; }
 .panel-body { display: flex; flex-direction: column; gap: 14px; }
 .section-title { font: 600 15px/1.3 var(--display); margin-top: 6px; }
+
+/* ---------- film ---------- */
+/* The screen is the one dominant thing on the page: it takes all the room the
+   workspace has at 16:9, on a dark surround so the picture's own colours carry. */
+.film { display: flex; flex-direction: column; background: var(--ink); }
+.film-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; container-type: size; }
+.film-screen { position: relative; width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-md); background: var(--inset); container-type: inline-size; }
+.film-canvas { display: block; width: 100%; height: 100%; }
+.film-caption { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); max-width: 84%; padding: 0.3em 0.75em; border-radius: var(--radius-md); background: var(--ink); color: #fffbf0; font: 600 clamp(14px, 3.2cqw, 34px)/1.25 var(--display); letter-spacing: -0.01em; text-align: center; text-wrap: balance; }
+.film-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--text); }
+.film-empty h1 { font: 600 28px/1.15 var(--display); letter-spacing: -0.02em; }
+.film-empty p { max-width: 44ch; color: var(--muted); }
+.film-bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 16px 14px; color: #fffbf0; }
+.film-time { min-width: 92px; font-size: 13px; font-weight: 600; }
+.film-track { position: relative; flex: 1; min-width: 0; }
+.film-shots { display: flex; gap: 3px; }
+.film-shot { min-width: 0; min-height: var(--hit); flex-basis: 0; padding: 0; border: 2px solid transparent; border-radius: var(--radius-sm); background: #4a4132; color: #fffbf0; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 150ms; }
+.film-shot:hover { background: #63583f; }
+.film-shot[aria-current="true"] { background: var(--sun); color: var(--ink); border-color: #fffbf0; }
+.film-progress { position: absolute; left: 0; right: 0; bottom: -7px; height: 4px; border-radius: 2px; background: #4a4132; pointer-events: none; }
+.film-fill { display: block; height: 100%; border-radius: 2px; background: var(--sun); }
+.film .film-toggle { border-color: #fffbf0; }
+.film :focus-visible { outline-color: #fffbf0; }
+
+.film-form, .film-script { display: flex; flex-direction: column; gap: 12px; }
+.script-title { font: 600 18px/1.2 var(--display); }
+.script-logline { max-width: 60ch; }
+.script-shots { display: flex; flex-direction: column; gap: 4px; }
+.script-shot { width: 100%; min-height: var(--hit); display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 10px; border: 2px solid transparent; border-left: 4px solid var(--border-strong); border-radius: var(--radius-md); background: var(--inset); text-align: left; cursor: pointer; transition: background-color 150ms; }
+.script-shot:hover { background: var(--inset-strong); }
+.script-shot[aria-current="true"] { background: var(--accent-soft); border-color: var(--ink); }
+.script-time { font: 600 12px/1.6 var(--mono); color: var(--muted); }
+.script-shot[aria-current="true"] .script-time { color: var(--ink); }
+.script-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.script-text .muted { font-size: 12px; }
+.cast-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.cast-member { width: 100%; min-height: var(--hit); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; border: 2px solid transparent; border-radius: var(--radius-md); background: var(--inset); cursor: pointer; transition: background-color 150ms; }
+.cast-member:hover { background: var(--inset-strong); }
+.cast-art { width: 100%; aspect-ratio: 1; display: grid; place-items: center; }
+.cast-art canvas, .cast-art img { width: 100%; height: 100%; object-fit: contain; }
+.cast-name { font-size: 11px; font-weight: 600; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.row-button { width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.row-button:hover { background: var(--inset); }
 
 /* ---------- figure panels ---------- */
 .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
@@ -506,6 +551,13 @@ marker.arrow-warning path { fill: var(--warn); }
   .toolbar { flex-wrap: wrap; }
   .workspace { height: 64dvh; min-height: 440px; }
   .shell[data-mode="stage"] .workspace, .shell[data-shape="board"] .workspace { height: auto; min-height: 72dvh; }
+  /* On a narrow page the screen takes the full width and the page scrolls past it. */
+  .shell[data-mode="film"] .workspace { height: auto; min-height: 0; }
+  .film { position: static; }
+  .film-stage { flex: none; display: block; padding: 8px; container-type: normal; }
+  .film-screen { width: 100%; }
+  .film-bar { flex-wrap: wrap; }
+  .film-track { flex-basis: 100%; order: 3; }
   .shell[data-mode="stage"] .canvas, .shell[data-shape="board"] .canvas { position: static; min-height: 72dvh; }
   .rail { flex-direction: row; overflow-x: auto; padding: 8px 8px 0; }
   .rail ul { flex-direction: row; }

@@ -15,7 +15,7 @@ export const ANGLES = { front: [0, 6], three_quarter: [35, 10], side: [90, 6], b
 const BODY = { target: [0, 0.94, 0], distance: 7.1 };
 const FACE = { target: [0, 1.62, 0], distance: 3.4 };
 
-function addLights(scene) {
+export function addLights(scene) {
   scene.add(new THREE.HemisphereLight(0xffffff, 0xd8cbb4, 2.0));
   const key = new THREE.DirectionalLight(0xffffff, 2.1);
   key.position.set(2.6, 4.6, 4.2);
@@ -25,7 +25,7 @@ function addLights(scene) {
   scene.add(fill);
 }
 
-function place(camera, [x, y, z], distance, azimuth, elevation) {
+export function place(camera, [x, y, z], distance, azimuth, elevation) {
   const az = azimuth * DEG;
   const el = elevation * DEG;
   camera.position.set(x + distance * Math.sin(az) * Math.cos(el), y + distance * Math.sin(el), z + distance * Math.cos(az) * Math.cos(el));

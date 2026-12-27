@@ -99,6 +99,7 @@ string_enum!(RelationKind {
     AttachesTo => "attaches_to",
     StyleGuide => "style_guide",
     DerivesFrom => "derives_from",
+    Features => "features",
 });
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -302,6 +303,90 @@ pub struct Model {
     pub pieces: Vec<Piece>,
 }
 
+/// Where a cast member stands in a shot and how large it is. Positions are in stage
+/// units: x runs left to right, y is height above the ground, z comes towards the
+/// viewer. A character is two units tall.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct Placement {
+    pub at: [f64; 3],
+    /// 1 is natural size; 0 makes it vanish, which is how things appear and disappear.
+    pub scale: f64,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            at: [0.0; 3],
+            scale: 1.0,
+        }
+    }
+}
+
+/// What one cast member does during one shot: it goes from `from` to `to` (or stays
+/// put), in a pose and with an expression.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Cue {
+    /// A cast id of the film.
+    pub cast: String,
+    pub from: Placement,
+    pub to: Option<Placement>,
+    pub pose: String,
+    pub expression: String,
+    pub motion: String,
+    /// Degrees around the vertical axis: 0 faces the viewer, 90 faces right.
+    pub turn: f64,
+    /// How many of it there are (raindrops); 0 and 1 both mean one.
+    pub copies: u32,
+    /// How far the copies scatter around the placement, per axis.
+    pub spread: [f64; 3],
+    /// `linear`, `in`, `out` or `in_out`; empty means `in_out`.
+    pub ease: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct FilmCamera {
+    /// `wide`, `medium` or `close`.
+    pub frame: String,
+    /// The point the camera looks at, and where that point drifts to by the end.
+    pub at: [f64; 3],
+    pub to: Option<[f64; 3]>,
+    /// Degrees the camera stands to the side of straight-on.
+    pub angle: f64,
+}
+
+/// One shot: a few seconds from one camera position, with one line of text on screen.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Shot {
+    pub seconds: f64,
+    /// The words shown on screen. The film is silent, so this carries the telling.
+    pub caption: String,
+    /// What the viewer sees, in one sentence: the script's action line.
+    pub picture: String,
+    pub backdrop: String,
+    pub camera: FilmCamera,
+    pub cues: Vec<Cue>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct CastMember {
+    pub id: String,
+    pub asset_id: String,
+}
+
+/// A short film: a cast of library assets and a list of shots played one after another.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Film {
+    pub logline: String,
+    pub cast: Vec<CastMember>,
+    pub shots: Vec<Shot>,
+}
+
 /// What the modular figure looks like. It holds catalogue ids only, so a look stays
 /// small, diffable and lockable per area; the catalogue itself is studio data and is
 /// not part of an exported crate.
@@ -454,6 +539,8 @@ pub struct Asset {
     pub item: Option<ItemProfile>,
     /// The 3D form of an asset that is not a character.
     pub model: Option<Model>,
+    /// The film, for an animation asset that is one.
+    pub film: Option<Film>,
     pub attachments: Vec<Attachment>,
     pub template: bool,
 }

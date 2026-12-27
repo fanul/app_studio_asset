@@ -88,6 +88,26 @@ URL, API key, model from a searchable list) and this happens by itself, or carry
 the prompt to any model by hand. The key stays in `data/llm.json`, outside the
 repository. See [docs/llm-recipes.md](docs/llm-recipes.md).
 
+## Films
+
+The **Film** page turns one idea into a short silent explainer film. Write the idea,
+pick a length (15 to 60 seconds) and the connected language model writes a script: a
+title, a logline, a cast and a list of timed shots, each with one line of on-screen text.
+The script is checked against the film rules (shot lengths, text short enough to read
+before the cut, positions on the stage, known poses and backdrops); a rejected script goes
+back to the model with the reasons, up to three times.
+
+The cast comes from the library by slug. Anything the library lacks is written by the
+model as a character or object recipe in the same answer and saved with the film in one
+step. The film itself is an asset of type `animation` whose `film` field holds the shots;
+nothing is rendered to video. The browser performs it live with the same 3D figures the
+editor draws: Space plays and pauses, the arrow keys step between shots.
+
+Without a connected model, the page offers the screenwriter's prompt to copy and a box to
+paste the answer into. Over HTTP: `GET /api/v1/films/prompt?idea=&seconds=`,
+`POST /api/v1/films?seconds=` with a script, and `POST /api/v1/llm/films` with
+`{"idea": "...", "seconds": 30}`.
+
 ## Import
 
 Copy an exported asset crate into `data/imports/`, then choose it under

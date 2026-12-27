@@ -170,6 +170,11 @@ pub fn refresh(asset: &mut Asset, related: &BTreeMap<String, Asset>) {
             }
         }
     }
+    if let Some(film) = &asset.film {
+        for member in &film.cast {
+            add(&member.asset_id, RelationKind::Features);
+        }
+    }
     if let Some(style_guide) = &asset.style_guide_id {
         add(style_guide, RelationKind::StyleGuide);
     }
@@ -209,6 +214,9 @@ pub fn referenced_ids(asset: &Asset) -> Vec<String> {
                 .chain(&profile.accessory_slots)
                 .filter_map(|slot| slot.equipped_asset_id.clone()),
         );
+    }
+    if let Some(film) = &asset.film {
+        ids.extend(film.cast.iter().map(|member| member.asset_id.clone()));
     }
     ids.extend(asset.style_guide_id.clone());
     ids.extend(asset.parent_asset_id.clone());

@@ -7,6 +7,7 @@
 pub mod assets;
 pub mod characters;
 pub mod export;
+pub mod film;
 pub mod generation;
 pub mod items;
 pub mod manifest;

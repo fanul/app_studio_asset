@@ -208,6 +208,11 @@ pub fn validate(asset: &Asset, context: &Context) -> Vec<Issue> {
         }
     }
 
+    if let Some(film) = &asset.film {
+        for issue in crate::film::issues(film) {
+            report(issue.code, Error, &issue.field, &issue.detail);
+        }
+    }
     if let Some(model) = &asset.model {
         for issue in crate::shapes::issues(model) {
             report(issue.code, Error, &issue.field, &issue.detail);

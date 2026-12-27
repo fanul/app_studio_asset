@@ -954,3 +954,78 @@ async fn a_model_writes_an_asset_and_is_corrected_when_it_is_wrong() {
     );
     assert!(idle.prompts.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_film_is_written_cast_and_stored_as_one_thing() {
+    let dir = temp_dir("film");
+    let studio = open(&dir).await;
+    studio.seed_starters(&ctx()).await.unwrap();
+    let before = studio.list(&Filter::default(), false).await.unwrap().len();
+
+    let prompt = studio.film_prompt("terjadinya awan", 30.0).await.unwrap();
+    assert!(prompt.contains("Idea: terjadinya awan") && prompt.contains("guru (character, Guru)"));
+    assert!(prompt.contains("awan (environment, Awan)"));
+    assert!(studio.film_prompt(" ", 30.0).await.is_err());
+    assert!(studio.film_prompt("awan", 500.0).await.is_err());
+
+    // The first script casts someone the library does not have and is far too short.
+    let wrong = r#"{"title":"Awan","cast":[{"id":"prof","use":"profesor"}],"shots":[{"seconds":5,"caption":"Awan","cues":[{"cast":"prof"}]}]}"#;
+    let right = r##"Here is the film:
+{"title":"Terjadinya awan","logline":"Air menguap, naik, lalu menjadi awan.",
+ "cast":[{"id":"guru","use":"guru"},{"id":"awan","use":"awan"},
+         {"id":"tetes","recipe":{"type":"item","name":"Tetes air","model":{"palette":["#6FBDE6"],"pieces":[{"shape":"ball","size":[0.2,0.26,0.2],"at":[0,0.13,0]}]}}}],
+ "shots":[
+  {"seconds":3,"caption":"Dari mana awan datang?","picture":"Guru menunjuk langit.","backdrop":"sea","camera":{"frame":"medium","at":[-3,1.5,0]},
+   "cues":[{"cast":"guru","from":{"at":[-3,0,0],"scale":1},"pose":"point","expression":"thinking"}]},
+  {"seconds":5,"caption":"Air laut menguap dan naik","picture":"Tetes air naik.","backdrop":"sea","camera":{"frame":"wide","at":[0,2,0],"to":[0,3,0]},
+   "cues":[{"cast":"tetes","from":{"at":[0,0.2,0],"scale":1},"to":{"at":[0,5,0],"scale":0.6},"copies":12,"spread":[3,0.4,1]}]},
+  {"seconds":4,"caption":"Di atas, uap menjadi awan","picture":"Awan membesar.","backdrop":"sky","camera":{"frame":"medium","at":[0,3,0]},
+   "cues":[{"cast":"awan","from":{"at":[0,2,0],"scale":0},"to":{"at":[0,2,0],"scale":1.4}}]}]}"##;
+    let model = Scripted::new(vec![Ok(wrong), Ok(right)]);
+    let written = studio
+        .create_film_with_model(&ctx(), &model, "terjadinya awan", 12.0)
+        .await
+        .unwrap();
+    assert_eq!(written.attempts, 2);
+    let second = model.prompts.lock().unwrap()[1].clone();
+    assert!(second.contains("- cast.0.use: film_cast_missing (profesor)"));
+    assert!(second.contains("- shots: film_length_off"));
+
+    let film_asset = &written.saved.asset;
+    assert_eq!(
+        (film_asset.asset_type, film_asset.author.as_str()),
+        (AssetType::Animation, "scripted-model")
+    );
+    let film = film_asset.film.as_ref().unwrap();
+    assert_eq!(domain::film::duration(film), 12.0);
+    assert!(film.cast.iter().all(|member| !member.asset_id.is_empty()));
+    // The film and the one new cast member arrived together; the two library members were reused.
+    let after = studio.list(&Filter::default(), false).await.unwrap();
+    assert_eq!(after.len(), before + 2);
+    let drop = after
+        .iter()
+        .find(|view| view.asset.slug == "tetes-air")
+        .unwrap();
+    assert_eq!(drop.asset.author, "scripted-model");
+    assert_eq!(film_asset.dependencies.len(), 3);
+    let errors = codes(&written.saved.issues, Severity::Error);
+    assert!(
+        !errors
+            .iter()
+            .any(|code| code.starts_with("film_") || *code == "dependency_unresolved"),
+        "{errors:?}"
+    );
+
+    // A script that stays wrong stores nothing at all, not even its valid cast recipes.
+    let stubborn = Scripted::new(vec![Ok(wrong), Ok(wrong), Ok(wrong)]);
+    assert!(
+        studio
+            .create_film_with_model(&ctx(), &stubborn, "awan", 12.0)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        studio.list(&Filter::default(), false).await.unwrap().len(),
+        before + 2
+    );
+}
