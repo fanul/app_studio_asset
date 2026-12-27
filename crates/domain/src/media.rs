@@ -4,7 +4,13 @@ use crate::manifest::MediaFile;
 use sha2::{Digest, Sha256};
 
 pub const MAX_MEDIA_BYTES: u64 = 10 * 1024 * 1024;
-pub const ALLOWED_MIME: [&str; 5] = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];
+pub const ALLOWED_MIME: [&str; 5] = [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/svg+xml",
+];
 
 #[derive(thiserror::Error, Debug, PartialEq, Eq)]
 pub enum MediaError {
@@ -21,7 +27,10 @@ pub enum MediaError {
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Detects the type from the content itself; the client-declared type is never trusted.
@@ -64,13 +73,19 @@ pub fn inspect(name: &str, bytes: &[u8]) -> Result<MediaFile, MediaError> {
     }
     let size = bytes.len() as u64;
     if size > MAX_MEDIA_BYTES {
-        return Err(MediaError::TooLarge { size, limit: MAX_MEDIA_BYTES });
+        return Err(MediaError::TooLarge {
+            size,
+            limit: MAX_MEDIA_BYTES,
+        });
     }
     let mime = sniff_mime(bytes).ok_or(MediaError::Unsupported)?;
     if let Some((_, extension)) = name.rsplit_once('.') {
         let extension = extension.to_ascii_lowercase();
         if !extensions_for(mime).contains(&extension.as_str()) {
-            return Err(MediaError::ExtensionMismatch { extension, mime: mime.to_string() });
+            return Err(MediaError::ExtensionMismatch {
+                extension,
+                mime: mime.to_string(),
+            });
         }
     }
     if mime == "image/svg+xml" {
@@ -97,14 +112,24 @@ mod tests {
     fn sniffs_content_not_extension() {
         let png = b"\x89PNG\r\n\x1a\nrest";
         assert_eq!(inspect("a.png", png).unwrap().mime, "image/png");
-        assert!(matches!(inspect("a.jpg", png), Err(MediaError::ExtensionMismatch { .. })));
+        assert!(matches!(
+            inspect("a.jpg", png),
+            Err(MediaError::ExtensionMismatch { .. })
+        ));
         assert_eq!(inspect("a.exe", b"MZ..."), Err(MediaError::Unsupported));
     }
 
     #[test]
     fn rejects_scripted_svg_and_path_names() {
-        assert_eq!(inspect("x.svg", b"<svg><script>1</script></svg>"), Err(MediaError::ActiveContent));
-        let file = inspect("../../etc/x.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        assert_eq!(
+            inspect("x.svg", b"<svg><script>1</script></svg>"),
+            Err(MediaError::ActiveContent)
+        );
+        let file = inspect(
+            "../../etc/x.svg",
+            b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+        )
+        .unwrap();
         assert_eq!(file.name, "x.svg");
         assert_eq!(file.file_name(), format!("{}.svg", file.sha256));
     }

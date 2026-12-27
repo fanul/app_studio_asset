@@ -8,7 +8,17 @@ use serde_json::Value;
 
 /// Namespaces reserved for system tags. Anything else is a free tag.
 pub const SYSTEM_NAMESPACES: [&str; 12] = [
-    "type", "profession", "slot", "pose", "expression", "style", "material", "color", "rig", "license", "status",
+    "type",
+    "profession",
+    "slot",
+    "pose",
+    "expression",
+    "style",
+    "material",
+    "color",
+    "rig",
+    "license",
+    "status",
     "source",
 ];
 
@@ -66,7 +76,11 @@ pub enum TagError {
 }
 
 pub fn normalize_tag(raw: &str) -> String {
-    raw.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join("-")
+    raw.trim()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 fn is_tag_word(word: &str) -> bool {
@@ -79,7 +93,9 @@ pub fn parse_system_tag(tag: &str) -> Result<(&str, &str), TagError> {
     if tag.is_empty() {
         return Err(TagError::Empty);
     }
-    let (namespace, value) = tag.split_once(':').ok_or_else(|| TagError::MissingNamespace(tag.to_string()))?;
+    let (namespace, value) = tag
+        .split_once(':')
+        .ok_or_else(|| TagError::MissingNamespace(tag.to_string()))?;
     if !SYSTEM_NAMESPACES.contains(&namespace) {
         return Err(TagError::UnknownNamespace(namespace.to_string()));
     }
@@ -101,12 +117,15 @@ pub fn validate_free_tag(tag: &str) -> Result<(), TagError> {
 }
 
 pub fn resolve_alias(token: &str) -> Option<&'static str> {
-    ALIASES.iter().find(|(alias, _)| *alias == token).map(|(_, tag)| *tag)
+    ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == token)
+        .map(|(_, tag)| *tag)
 }
 
 const RESERVED_NAMES: [&str; 22] = [
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1",
-    "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
 /// Slugs double as directory and crate names, so they must be safe on Windows, Linux,
@@ -114,7 +133,9 @@ const RESERVED_NAMES: [&str; 22] = [
 pub fn is_safe_slug(slug: &str) -> bool {
     !slug.is_empty()
         && slug.len() <= 48
-        && slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && slug.starts_with(|c: char| c.is_ascii_lowercase())
         && !slug.ends_with('-')
         && !slug.contains("--")
@@ -170,7 +191,10 @@ pub fn capabilities(asset_type: AssetType) -> &'static [Capability] {
 }
 
 pub fn has_item_profile(asset_type: AssetType) -> bool {
-    matches!(asset_type, AssetType::Item | AssetType::Outfit | AssetType::Accessory)
+    matches!(
+        asset_type,
+        AssetType::Item | AssetType::Outfit | AssetType::Accessory
+    )
 }
 
 /// A new draft asset with the profile its type needs.
@@ -198,7 +222,9 @@ pub fn normalize(asset: &mut Asset) {
     asset.license = asset.license.trim().to_string();
 
     if asset.asset_type == AssetType::Character {
-        asset.character.get_or_insert_with(characters::default_profile);
+        asset
+            .character
+            .get_or_insert_with(characters::default_profile);
         asset.item = None;
     } else if has_item_profile(asset.asset_type) {
         asset.item.get_or_insert_with(items::default_profile);
@@ -255,7 +281,8 @@ fn prune_equal(patch: &mut Value, base: &Value) -> bool {
         return true;
     }
     if let (Value::Object(fields), Value::Object(base_fields)) = (&mut *patch, base) {
-        fields.retain(|key, value| !prune_equal(value, base_fields.get(key).unwrap_or(&Value::Null)));
+        fields
+            .retain(|key, value| !prune_equal(value, base_fields.get(key).unwrap_or(&Value::Null)));
         return fields.is_empty();
     }
     false
@@ -291,7 +318,12 @@ fn has_tag(asset: &Asset, tag: &str) -> bool {
 }
 
 fn rigs(asset: &Asset) -> Vec<&str> {
-    let mut rigs: Vec<&str> = asset.compatibility.rigs.iter().map(String::as_str).collect();
+    let mut rigs: Vec<&str> = asset
+        .compatibility
+        .rigs
+        .iter()
+        .map(String::as_str)
+        .collect();
     if let Some(profile) = &asset.character {
         rigs.push(&profile.rig);
     }
@@ -308,7 +340,10 @@ pub fn matches_query(asset: &Asset, query: &str) -> bool {
         name.contains(token)
             || asset.slug.contains(token)
             || asset.tags.iter().any(|tag| tag.contains(token))
-            || asset.free_tags.iter().any(|tag| tag.to_lowercase().contains(token))
+            || asset
+                .free_tags
+                .iter()
+                .any(|tag| tag.to_lowercase().contains(token))
             || resolve_alias(token).is_some_and(|tag| has_tag(asset, tag))
     })
 }
@@ -320,9 +355,12 @@ pub fn matches_filter(asset: &Asset, filter: &Filter) -> bool {
         Tab::Templates => asset.template,
         Tab::Variants => !asset.variants.is_empty(),
     };
-    tab && filter.asset_type.is_none_or(|wanted| asset.asset_type == wanted)
+    tab && filter
+        .asset_type
+        .is_none_or(|wanted| asset.asset_type == wanted)
         && filter.status.is_none_or(|wanted| asset.status == wanted)
-        && (filter.style.is_empty() || has_tag(asset, &format!("style:{}", normalize_tag(&filter.style))))
+        && (filter.style.is_empty()
+            || has_tag(asset, &format!("style:{}", normalize_tag(&filter.style))))
         && (filter.license.is_empty() || asset.license.eq_ignore_ascii_case(filter.license.trim()))
         && (filter.rig.is_empty() || rigs(asset).contains(&filter.rig.trim()))
         && matches_query(asset, &filter.q)
@@ -331,12 +369,22 @@ pub fn matches_filter(asset: &Asset, filter: &Filter) -> bool {
 /// Autocomplete: known tags, namespaces and aliases matching a partial input.
 pub fn suggest_tags(known_tags: &[String], partial: &str) -> Vec<String> {
     let partial = normalize_tag(partial);
-    let mut suggestions: Vec<String> = known_tags.iter().filter(|tag| tag.contains(&partial)).cloned().collect();
+    let mut suggestions: Vec<String> = known_tags
+        .iter()
+        .filter(|tag| tag.contains(&partial))
+        .cloned()
+        .collect();
     suggestions.extend(
-        SYSTEM_NAMESPACES.iter().filter(|namespace| namespace.starts_with(&partial)).map(|ns| format!("{ns}:")),
+        SYSTEM_NAMESPACES
+            .iter()
+            .filter(|namespace| namespace.starts_with(&partial))
+            .map(|ns| format!("{ns}:")),
     );
     suggestions.extend(
-        ALIASES.iter().filter(|(alias, _)| !partial.is_empty() && alias.starts_with(&partial)).map(|(_, tag)| tag.to_string()),
+        ALIASES
+            .iter()
+            .filter(|(alias, _)| !partial.is_empty() && alias.starts_with(&partial))
+            .map(|(_, tag)| tag.to_string()),
     );
     suggestions.sort();
     suggestions.dedup();
@@ -351,16 +399,36 @@ mod tests {
     use serde_json::json;
 
     fn asset(asset_type: AssetType, name: &str) -> Asset {
-        new_asset("00000000-0000-4000-8000-000000000001".into(), asset_type, name, "2026-01-01T00:00:00Z")
+        new_asset(
+            "00000000-0000-4000-8000-000000000001".into(),
+            asset_type,
+            name,
+            "2026-01-01T00:00:00Z",
+        )
     }
 
     #[test]
     fn validates_namespaces() {
-        assert_eq!(parse_system_tag("slot:right-hand"), Ok(("slot", "right-hand")));
-        assert_eq!(parse_system_tag("rig:humanoid-v1"), Ok(("rig", "humanoid-v1")));
-        assert_eq!(parse_system_tag("mood:dark"), Err(TagError::UnknownNamespace("mood".into())));
-        assert!(matches!(parse_system_tag("plain"), Err(TagError::MissingNamespace(_))));
-        assert!(matches!(parse_system_tag("color:Red!"), Err(TagError::InvalidCharacters(_))));
+        assert_eq!(
+            parse_system_tag("slot:right-hand"),
+            Ok(("slot", "right-hand"))
+        );
+        assert_eq!(
+            parse_system_tag("rig:humanoid-v1"),
+            Ok(("rig", "humanoid-v1"))
+        );
+        assert_eq!(
+            parse_system_tag("mood:dark"),
+            Err(TagError::UnknownNamespace("mood".into()))
+        );
+        assert!(matches!(
+            parse_system_tag("plain"),
+            Err(TagError::MissingNamespace(_))
+        ));
+        assert!(matches!(
+            parse_system_tag("color:Red!"),
+            Err(TagError::InvalidCharacters(_))
+        ));
         assert!(validate_free_tag("boss fight").is_ok());
         assert!(validate_free_tag("type:item").is_err());
     }
@@ -399,9 +467,18 @@ mod tests {
         assert!(matches_query(&medic, "profession:medical"));
         assert!(matches_query(&medic, "medis karakter"));
         assert!(!matches_query(&medic, "barang"));
-        let filter = Filter { asset_type: Some(AssetType::Item), ..Filter::default() };
+        let filter = Filter {
+            asset_type: Some(AssetType::Item),
+            ..Filter::default()
+        };
         assert!(!matches_filter(&medic, &filter));
-        assert!(matches_filter(&medic, &Filter { rig: "humanoid-v1".into(), ..Filter::default() }));
+        assert!(matches_filter(
+            &medic,
+            &Filter {
+                rig: "humanoid-v1".into(),
+                ..Filter::default()
+            }
+        ));
     }
 
     #[test]
@@ -421,7 +498,10 @@ mod tests {
         });
         normalize(&mut sword);
         let overrides = &sword.variants[0].overrides;
-        assert_eq!(overrides, &json!({ "palette": ["#884422"], "item": { "material": "rusted iron" } }));
+        assert_eq!(
+            overrides,
+            &json!({ "palette": ["#884422"], "item": { "material": "rusted iron" } })
+        );
         let resolved = sword.resolve_variant("v1").unwrap();
         assert_eq!(resolved.id, sword.id);
         assert_eq!(resolved.palette, vec!["#884422"]);

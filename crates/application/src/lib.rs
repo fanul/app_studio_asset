@@ -27,7 +27,9 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn system() -> Self {
-        Self { correlation_id: "system".to_string() }
+        Self {
+            correlation_id: "system".to_string(),
+        }
     }
 }
 
@@ -45,15 +47,24 @@ pub struct Studio<S, F> {
 
 pub fn now() -> String {
     let now = time::OffsetDateTime::now_utc();
-    let now = now.replace_nanosecond(now.millisecond() as u32 * 1_000_000).unwrap_or(now);
-    now.format(&time::format_description::well_known::Rfc3339).unwrap_or_default()
+    let now = now
+        .replace_nanosecond(now.millisecond() as u32 * 1_000_000)
+        .unwrap_or(now);
+    now.format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
 }
 
 pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-fn audit(ctx: &Ctx, action: &str, entity_type: &str, entity_id: &str, detail: serde_json::Value) -> Change {
+fn audit(
+    ctx: &Ctx,
+    action: &str,
+    entity_type: &str,
+    entity_id: &str,
+    detail: serde_json::Value,
+) -> Change {
     Change::Audit(AuditEntry {
         id: new_id(),
         at: now(),
@@ -109,7 +120,10 @@ impl<S: Store, F: Files> Studio<S, F> {
     }
 
     async fn issues(&self, asset: &Asset) -> AppResult<Vec<Issue>> {
-        let mut context = Context { related: self.related(asset).await?, ..Context::default() };
+        let mut context = Context {
+            related: self.related(asset).await?,
+            ..Context::default()
+        };
         for stored in self.store.assets().await? {
             if stored.asset.id != asset.id && stored.deleted_at.is_none() {
                 context.other_slugs.insert(stored.asset.slug);

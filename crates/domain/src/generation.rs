@@ -45,9 +45,22 @@ pub const COMPONENTS: [Component; 11] = [
             "/item/silhouette_notes",
         ],
     },
-    Component { key: "palette", paths: &["/palette"] },
-    Component { key: "outfit", paths: &["/character/outfit_slots", "/character/accessory_slots"] },
-    Component { key: "pose", paths: &["/character/allowed_poses", "/compatibility/poses", "/item/compatible_poses"] },
+    Component {
+        key: "palette",
+        paths: &["/palette"],
+    },
+    Component {
+        key: "outfit",
+        paths: &["/character/outfit_slots", "/character/accessory_slots"],
+    },
+    Component {
+        key: "pose",
+        paths: &[
+            "/character/allowed_poses",
+            "/compatibility/poses",
+            "/item/compatible_poses",
+        ],
+    },
     Component {
         key: "item_geometry",
         paths: &[
@@ -59,10 +72,22 @@ pub const COMPONENTS: [Component; 11] = [
             "/item/default_orientation",
         ],
     },
-    Component { key: "anchors", paths: &["/item/grip_anchors", "/item/attachment_anchors", "/character/hand_slots"] },
+    Component {
+        key: "anchors",
+        paths: &[
+            "/item/grip_anchors",
+            "/item/attachment_anchors",
+            "/character/hand_slots",
+        ],
+    },
     Component {
         key: "material",
-        paths: &["/item/material", "/item/color_variants", "/item/state_variants", "/consistency/materials"],
+        paths: &[
+            "/item/material",
+            "/item/color_variants",
+            "/item/state_variants",
+            "/consistency/materials",
+        ],
     },
     Component {
         key: "style",
@@ -73,8 +98,14 @@ pub const COMPONENTS: [Component; 11] = [
             "/consistency/negative_constraints",
         ],
     },
-    Component { key: "description", paths: &["/description"] },
-    Component { key: "images", paths: &["/reference_images", "/thumbnail"] },
+    Component {
+        key: "description",
+        paths: &["/description"],
+    },
+    Component {
+        key: "images",
+        paths: &["/reference_images", "/thumbnail"],
+    },
 ];
 
 /// Component keys that apply to an asset type (a path under `/character` needs a character).
@@ -84,11 +115,14 @@ pub fn components_for(asset_type: AssetType) -> Vec<&'static str> {
     COMPONENTS
         .iter()
         .filter(|component| {
-            component.paths.iter().any(|path| match path.split('/').nth(1) {
-                Some("character") => character,
-                Some("item") => item,
-                _ => true,
-            })
+            component
+                .paths
+                .iter()
+                .any(|path| match path.split('/').nth(1) {
+                    Some("character") => character,
+                    Some("item") => item,
+                    _ => true,
+                })
         })
         .map(|component| component.key)
         .collect()
@@ -117,7 +151,12 @@ pub struct Merge {
 /// The only way generated content reaches an asset. Copies the in-scope components from
 /// `candidate` onto `base`; a component listed in `base.locks` is never changed, whatever
 /// the scope. Everything outside the component paths stays as it is in `base`.
-pub fn merge_candidate(base: &Asset, candidate: &Asset, scope: Scope, component: Option<&str>) -> Result<Merge, GenerationError> {
+pub fn merge_candidate(
+    base: &Asset,
+    candidate: &Asset,
+    scope: Scope,
+    component: Option<&str>,
+) -> Result<Merge, GenerationError> {
     if base.asset_type != candidate.asset_type {
         return Err(GenerationError::TypeMismatch);
     }
@@ -154,7 +193,11 @@ pub fn merge_candidate(base: &Asset, candidate: &Asset, scope: Scope, component:
         }
     }
     let asset: Asset = serde_json::from_value(merged).map_err(invalid)?;
-    Ok(Merge { asset, changed, skipped_locked })
+    Ok(Merge {
+        asset,
+        changed,
+        skipped_locked,
+    })
 }
 
 /// What the author asked for, beyond what the manifest already pins down.
@@ -169,13 +212,24 @@ pub struct PromptRequest {
 }
 
 fn section(lines: &mut Vec<String>, title: &str, parts: Vec<String>) {
-    let parts: Vec<String> = parts.into_iter().filter(|part| !part.trim().is_empty()).collect();
-    let body = if parts.is_empty() { "-".to_string() } else { parts.join("; ") };
+    let parts: Vec<String> = parts
+        .into_iter()
+        .filter(|part| !part.trim().is_empty())
+        .collect();
+    let body = if parts.is_empty() {
+        "-".to_string()
+    } else {
+        parts.join("; ")
+    };
     lines.push(format!("[{title}] {body}"));
 }
 
 fn labelled(label: &str, value: &str) -> String {
-    if value.trim().is_empty() { String::new() } else { format!("{label}: {}", value.trim()) }
+    if value.trim().is_empty() {
+        String::new()
+    } else {
+        format!("{label}: {}", value.trim())
+    }
 }
 
 fn labelled_list(label: &str, values: &[String]) -> String {
@@ -205,14 +259,38 @@ pub fn compose_prompt(asset: &Asset, dependencies: &[&Asset], request: &PromptRe
     sorted.sort_by(|a, b| a.id.cmp(&b.id));
     for dependency in sorted {
         let traits = dependency.consistency.immutable_identity_traits.join(", ");
-        identity.push(format!("with {} ({}) {}", dependency.name, dependency.asset_type.as_str(), traits).trim().to_string());
+        identity.push(
+            format!(
+                "with {} ({}) {}",
+                dependency.name,
+                dependency.asset_type.as_str(),
+                traits
+            )
+            .trim()
+            .to_string(),
+        );
     }
     section(&mut lines, "1 identity/style", identity);
-    section(&mut lines, "2 request", vec![request.request.trim().to_string()]);
-    section(&mut lines, "3 pose/state", vec![request.pose_state.trim().to_string()]);
-    let view = request.view.map(|view| format!("{} view", view.as_str().replace('_', " "))).unwrap_or_default();
+    section(
+        &mut lines,
+        "2 request",
+        vec![request.request.trim().to_string()],
+    );
+    section(
+        &mut lines,
+        "3 pose/state",
+        vec![request.pose_state.trim().to_string()],
+    );
+    let view = request
+        .view
+        .map(|view| format!("{} view", view.as_str().replace('_', " ")))
+        .unwrap_or_default();
     section(&mut lines, "4 camera/view", vec![view]);
-    section(&mut lines, "5 output", vec![request.output_constraints.trim().to_string()]);
+    section(
+        &mut lines,
+        "5 output",
+        vec![request.output_constraints.trim().to_string()],
+    );
     let negative = vec![
         request.negative_prompt.trim().to_string(),
         asset.negative_prompt.trim().to_string(),
@@ -306,7 +384,10 @@ mod tests {
         base.locks = vec!["identity".into(), "palette".into()];
         let merge = merge_candidate(&base, &generated(), Scope::Entire, None).unwrap();
         assert_eq!(merge.asset.palette, base.palette);
-        assert_eq!(merge.asset.consistency.immutable_identity_traits, base.consistency.immutable_identity_traits);
+        assert_eq!(
+            merge.asset.consistency.immutable_identity_traits,
+            base.consistency.immutable_identity_traits
+        );
         assert_eq!(merge.asset.character.as_ref().unwrap().hair, "short black");
         assert_eq!(merge.asset.consistency.visual_style, "pixel");
         assert_eq!(merge.asset.description, "regenerated");
@@ -319,7 +400,8 @@ mod tests {
     #[test]
     fn component_scope_touches_only_that_component() {
         let base = hero();
-        let merge = merge_candidate(&base, &generated(), Scope::Component, Some("palette")).unwrap();
+        let merge =
+            merge_candidate(&base, &generated(), Scope::Component, Some("palette")).unwrap();
         assert_eq!(merge.changed, vec!["palette"]);
         assert_eq!(merge.asset.palette, vec!["#ff0000"]);
         assert_eq!(merge.asset.description, base.description);
@@ -327,7 +409,8 @@ mod tests {
 
         let mut locked = hero();
         locked.locks = vec!["palette".into()];
-        let merge = merge_candidate(&locked, &generated(), Scope::Component, Some("palette")).unwrap();
+        let merge =
+            merge_candidate(&locked, &generated(), Scope::Component, Some("palette")).unwrap();
         assert_eq!(merge.asset, locked);
         assert_eq!(
             merge_candidate(&base, &generated(), Scope::Component, Some("aura")),
@@ -350,10 +433,17 @@ mod tests {
         let first = compose_prompt(&asset, &[&sword, &shield], &request);
         let second = compose_prompt(&asset, &[&shield, &sword], &request);
         assert_eq!(first, second);
-        let order: Vec<usize> = ["[1 identity", "[2 request", "[3 pose", "[4 camera", "[5 output", "[6 negative"]
-            .iter()
-            .map(|marker| first.find(marker).unwrap())
-            .collect();
+        let order: Vec<usize> = [
+            "[1 identity",
+            "[2 request",
+            "[3 pose",
+            "[4 camera",
+            "[5 output",
+            "[6 negative",
+        ]
+        .iter()
+        .map(|marker| first.find(marker).unwrap())
+        .collect();
         assert!(order.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(first.contains("scar over left eye") && first.contains("three quarter view"));
         assert!(first.find("Shield").unwrap() < first.find("Sword").unwrap());

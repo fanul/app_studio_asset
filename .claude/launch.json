@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "asset-studio",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "PATH=\"$HOME/.cargo/bin:$PATH\" ASSET_STUDIO_UI_DIR=crates/server/ui cargo run -p server"],
+      "port": 4317
+    }
+  ]
+}

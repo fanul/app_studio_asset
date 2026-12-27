@@ -83,7 +83,12 @@ fn diff_values(path: &str, before: &Value, after: &Value, changes: &mut Vec<Chan
             keys.dedup();
             for key in keys {
                 let child = format!("{path}/{key}");
-                diff_values(&child, old.get(key).unwrap_or(&Value::Null), new.get(key).unwrap_or(&Value::Null), changes);
+                diff_values(
+                    &child,
+                    old.get(key).unwrap_or(&Value::Null),
+                    new.get(key).unwrap_or(&Value::Null),
+                    changes,
+                );
             }
         }
         (Value::Array(old), Value::Array(new)) if old.len() == new.len() => {
@@ -91,7 +96,11 @@ fn diff_values(path: &str, before: &Value, after: &Value, changes: &mut Vec<Chan
                 diff_values(&format!("{path}/{index}"), old_item, new_item, changes);
             }
         }
-        _ => changes.push(Change { path: path.to_string(), before: before.clone(), after: after.clone() }),
+        _ => changes.push(Change {
+            path: path.to_string(),
+            before: before.clone(),
+            after: after.clone(),
+        }),
     }
 }
 

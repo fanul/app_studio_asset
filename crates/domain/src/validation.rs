@@ -51,7 +51,12 @@ fn is_uuid(id: &str) -> bool {
 pub fn validate(asset: &Asset, context: &Context) -> Vec<Issue> {
     let mut issues = Vec::new();
     let mut report = |code: &'static str, severity: Severity, field: &str, detail: &str| {
-        issues.push(Issue { code, severity, field: field.to_string(), detail: detail.to_string() });
+        issues.push(Issue {
+            code,
+            severity,
+            field: field.to_string(),
+            detail: detail.to_string(),
+        });
     };
     use Severity::{Error, Warning};
 
@@ -100,10 +105,18 @@ pub fn validate(asset: &Asset, context: &Context) -> Vec<Issue> {
     if asset.reference_images.is_empty() {
         report("references_missing", Warning, "reference_images", "");
     } else if matches!(asset.asset_type, AssetType::Character | AssetType::Item) {
-        let missing: Vec<&str> =
-            View::ALL.iter().filter(|view| asset.reference(**view).is_none()).map(|view| view.as_str()).collect();
+        let missing: Vec<&str> = View::ALL
+            .iter()
+            .filter(|view| asset.reference(**view).is_none())
+            .map(|view| view.as_str())
+            .collect();
         if !missing.is_empty() {
-            report("turnaround_incomplete", Warning, "reference_images", &missing.join(", "));
+            report(
+                "turnaround_incomplete",
+                Warning,
+                "reference_images",
+                &missing.join(", "),
+            );
         }
     }
 
@@ -120,13 +133,27 @@ pub fn validate(asset: &Asset, context: &Context) -> Vec<Issue> {
 
     if let Some(profile) = &asset.character {
         for attachment in &asset.attachments {
-            let Some(item) = context.related.get(&attachment.item_asset_id) else { continue };
-            let Some(item_profile) = &item.item else { continue };
+            let Some(item) = context.related.get(&attachment.item_asset_id) else {
+                continue;
+            };
+            let Some(item_profile) = &item.item else {
+                continue;
+            };
             if characters::find_slot(profile, &attachment.slot).is_none() {
-                report("attachment_slot_unknown", Error, "attachments", &attachment.slot);
+                report(
+                    "attachment_slot_unknown",
+                    Error,
+                    "attachments",
+                    &attachment.slot,
+                );
             }
             if items::find_anchor(item_profile, &attachment.anchor).is_none() {
-                report("attachment_anchor_unknown", Error, "attachments", &attachment.anchor);
+                report(
+                    "attachment_anchor_unknown",
+                    Error,
+                    "attachments",
+                    &attachment.anchor,
+                );
             }
             if !relations::rig_compatible(profile, item_profile) {
                 report("rig_incompatible", Error, "attachments", &item.name);
@@ -150,10 +177,19 @@ pub fn validate(asset: &Asset, context: &Context) -> Vec<Issue> {
         report("license_missing", Error, "license", "");
     }
     if asset.status != Status::Approved {
-        report("status_not_approved", Warning, "status", asset.status.as_str());
+        report(
+            "status_not_approved",
+            Warning,
+            "status",
+            asset.status.as_str(),
+        );
     }
     if asset.source == Source::Generated {
-        if asset.prompt_history.iter().all(|record| record.prompt.trim().is_empty()) {
+        if asset
+            .prompt_history
+            .iter()
+            .all(|record| record.prompt.trim().is_empty())
+        {
             report("generated_prompt_missing", Error, "prompt_history", "");
         }
         if asset.seed.is_none() {
@@ -182,7 +218,11 @@ mod tests {
     const ID: &str = "00000000-0000-4000-8000-000000000001";
 
     fn codes(issues: &[Issue], severity: Severity) -> Vec<&'static str> {
-        issues.iter().filter(|issue| issue.severity == severity).map(|issue| issue.code).collect()
+        issues
+            .iter()
+            .filter(|issue| issue.severity == severity)
+            .map(|issue| issue.code)
+            .collect()
     }
 
     #[test]
@@ -202,7 +242,10 @@ mod tests {
         item.license = "CC-BY-4.0".into();
         let profile = item.item.as_mut().unwrap();
         profile.pivot = Some(Vec2 { x: 0.5, y: 1.0 });
-        profile.attachment_anchors.push(Anchor { id: "top".into(), ..Anchor::default() });
+        profile.attachment_anchors.push(Anchor {
+            id: "top".into(),
+            ..Anchor::default()
+        });
         let issues = validate(&item, &Context::default());
         assert_eq!(codes(&issues, Severity::Error), Vec::<&str>::new());
         assert!(codes(&issues, Severity::Warning).contains(&"status_not_approved"));
@@ -216,14 +259,32 @@ mod tests {
         hero.source = Source::Generated;
         hero.tags.push("mood:dark".into());
         hero.style_guide_id = Some("missing-guide".into());
-        let context = Context { other_slugs: BTreeSet::from(["hero".to_string()]), ..Context::default() };
+        let context = Context {
+            other_slugs: BTreeSet::from(["hero".to_string()]),
+            ..Context::default()
+        };
         let errors = codes(&validate(&hero, &context), Severity::Error);
-        for expected in ["slug_duplicate", "tag_invalid", "dependency_unresolved", "generated_prompt_missing", "generated_seed_missing"] {
-            assert!(errors.contains(&expected), "missing {expected} in {errors:?}");
+        for expected in [
+            "slug_duplicate",
+            "tag_invalid",
+            "dependency_unresolved",
+            "generated_prompt_missing",
+            "generated_seed_missing",
+        ] {
+            assert!(
+                errors.contains(&expected),
+                "missing {expected} in {errors:?}"
+            );
         }
         hero.seed = Some(7);
-        hero.prompt_history.push(PromptRecord { prompt: "a hero".into(), ..PromptRecord::default() });
+        hero.prompt_history.push(PromptRecord {
+            prompt: "a hero".into(),
+            ..PromptRecord::default()
+        });
         let errors = codes(&validate(&hero, &context), Severity::Error);
-        assert!(!errors.contains(&"generated_prompt_missing") && !errors.contains(&"generated_seed_missing"));
+        assert!(
+            !errors.contains(&"generated_prompt_missing")
+                && !errors.contains(&"generated_seed_missing")
+        );
     }
 }

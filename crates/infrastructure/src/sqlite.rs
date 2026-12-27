@@ -1,6 +1,8 @@
 //! SQLite implementation of the `Store` port.
 
-use application::ports::{AuditEntry, Change, PortError, PortResult, Store, StoredAsset, StoredStage};
+use application::ports::{
+    AuditEntry, Change, PortError, PortResult, Store, StoredAsset, StoredStage,
+};
 use domain::generation::Candidate;
 use domain::manifest::Asset;
 use domain::stage::Stage;
@@ -36,19 +38,32 @@ impl SqliteStore {
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .foreign_keys(true);
-        let pool = SqlitePoolOptions::new().max_connections(4).connect_with(options).await.map_err(storage)?;
-        sqlx::migrate!("./migrations").run(&pool).await.map_err(storage)?;
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_with(options)
+            .await
+            .map_err(storage)?;
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .map_err(storage)?;
         tracing::info!(database = %path.display(), "database ready");
         Ok(Self { pool })
     }
 }
 
 fn stored_asset(row: &SqliteRow) -> PortResult<StoredAsset> {
-    Ok(StoredAsset { asset: decode(row.try_get("manifest_json").map_err(storage)?)?, deleted_at: row.try_get("deleted_at").map_err(storage)? })
+    Ok(StoredAsset {
+        asset: decode(row.try_get("manifest_json").map_err(storage)?)?,
+        deleted_at: row.try_get("deleted_at").map_err(storage)?,
+    })
 }
 
 fn stored_stage(row: &SqliteRow) -> PortResult<StoredStage> {
-    Ok(StoredStage { stage: decode(row.try_get("manifest_json").map_err(storage)?)?, deleted_at: row.try_get("deleted_at").map_err(storage)? })
+    Ok(StoredStage {
+        stage: decode(row.try_get("manifest_json").map_err(storage)?)?,
+        deleted_at: row.try_get("deleted_at").map_err(storage)?,
+    })
 }
 
 fn json_column<T: DeserializeOwned>(row: &SqliteRow, column: &str) -> PortResult<T> {
@@ -57,12 +72,19 @@ fn json_column<T: DeserializeOwned>(row: &SqliteRow, column: &str) -> PortResult
 
 impl Store for SqliteStore {
     async fn assets(&self) -> PortResult<Vec<StoredAsset>> {
-        let rows = sqlx::query("SELECT manifest_json, deleted_at FROM assets").fetch_all(&self.pool).await.map_err(storage)?;
+        let rows = sqlx::query("SELECT manifest_json, deleted_at FROM assets")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(storage)?;
         rows.iter().map(stored_asset).collect()
     }
 
     async fn asset(&self, id: &str) -> PortResult<Option<StoredAsset>> {
-        let row = sqlx::query("SELECT manifest_json, deleted_at FROM assets WHERE id = ?").bind(id).fetch_optional(&self.pool).await.map_err(storage)?;
+        let row = sqlx::query("SELECT manifest_json, deleted_at FROM assets WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?;
         row.as_ref().map(stored_asset).transpose()
     }
 
@@ -95,21 +117,36 @@ impl Store for SqliteStore {
             None => sqlx::query("SELECT candidate_json FROM candidates ORDER BY rowid DESC LIMIT 60"),
         };
         let rows = query.fetch_all(&self.pool).await.map_err(storage)?;
-        rows.iter().map(|row| json_column(row, "candidate_json")).collect()
+        rows.iter()
+            .map(|row| json_column(row, "candidate_json"))
+            .collect()
     }
 
     async fn candidate(&self, id: &str) -> PortResult<Option<Candidate>> {
-        let row = sqlx::query("SELECT candidate_json FROM candidates WHERE id = ?").bind(id).fetch_optional(&self.pool).await.map_err(storage)?;
-        row.as_ref().map(|row| json_column(row, "candidate_json")).transpose()
+        let row = sqlx::query("SELECT candidate_json FROM candidates WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?;
+        row.as_ref()
+            .map(|row| json_column(row, "candidate_json"))
+            .transpose()
     }
 
     async fn stages(&self) -> PortResult<Vec<StoredStage>> {
-        let rows = sqlx::query("SELECT manifest_json, deleted_at FROM stages").fetch_all(&self.pool).await.map_err(storage)?;
+        let rows = sqlx::query("SELECT manifest_json, deleted_at FROM stages")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(storage)?;
         rows.iter().map(stored_stage).collect()
     }
 
     async fn stage(&self, id: &str) -> PortResult<Option<StoredStage>> {
-        let row = sqlx::query("SELECT manifest_json, deleted_at FROM stages WHERE id = ?").bind(id).fetch_optional(&self.pool).await.map_err(storage)?;
+        let row = sqlx::query("SELECT manifest_json, deleted_at FROM stages WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?;
         row.as_ref().map(stored_stage).transpose()
     }
 
@@ -194,7 +231,11 @@ impl Store for SqliteStore {
     }
 
     async fn ping(&self) -> PortResult<()> {
-        sqlx::query("SELECT 1").execute(&self.pool).await.map(|_| ()).map_err(storage)
+        sqlx::query("SELECT 1")
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .map_err(storage)
     }
 }
 

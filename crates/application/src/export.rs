@@ -25,16 +25,40 @@ impl<S: Store, F: Files> Studio<S, F> {
     pub(crate) async fn media_blobs(&self, asset: &Asset) -> AppResult<Vec<MediaBlob>> {
         let mut blobs = Vec::new();
         for file in asset.media_files() {
-            let bytes = self.files.media(&file.file_name()).await?.ok_or_else(|| export::ExportError::MissingMedia(file.name.clone()))?;
-            blobs.push(MediaBlob { file: file.clone(), bytes });
+            let bytes = self
+                .files
+                .media(&file.file_name())
+                .await?
+                .ok_or_else(|| export::ExportError::MissingMedia(file.name.clone()))?;
+            blobs.push(MediaBlob {
+                file: file.clone(),
+                bytes,
+            });
         }
         Ok(blobs)
     }
 
-    pub(crate) async fn write_package(&self, package: &export::Package, warnings: Vec<Issue>) -> AppResult<Exported> {
-        let path = self.files.write_package(&package.dir_name, &package.files).await?;
-        let checksum = package.files.get(export::CHECKSUM_FILE).map(|listing| domain::media::sha256_hex(listing)).unwrap_or_default();
-        Ok(Exported { name: format!("exports/{}", package.dir_name), path, files: package.files.len(), checksum, warnings })
+    pub(crate) async fn write_package(
+        &self,
+        package: &export::Package,
+        warnings: Vec<Issue>,
+    ) -> AppResult<Exported> {
+        let path = self
+            .files
+            .write_package(&package.dir_name, &package.files)
+            .await?;
+        let checksum = package
+            .files
+            .get(export::CHECKSUM_FILE)
+            .map(|listing| domain::media::sha256_hex(listing))
+            .unwrap_or_default();
+        Ok(Exported {
+            name: format!("exports/{}", package.dir_name),
+            path,
+            files: package.files.len(),
+            checksum,
+            warnings,
+        })
     }
 
     /// Export runs the quality gate first: errors block it, warnings are returned.
@@ -47,7 +71,9 @@ impl<S: Store, F: Files> Studio<S, F> {
         let package = export::asset_package(&asset, &self.media_blobs(&asset).await?)?;
         let exported = self.write_package(&package, issues).await?;
         let detail = json!({ "path": exported.path, "version": asset.version, "checksum": exported.checksum });
-        self.store.commit(vec![audit(ctx, "asset.export", "asset", id, detail)]).await?;
+        self.store
+            .commit(vec![audit(ctx, "asset.export", "asset", id, detail)])
+            .await?;
         Ok(exported)
     }
 
@@ -63,13 +89,23 @@ impl<S: Store, F: Files> Studio<S, F> {
         let files = self.files.read_package(name).await?;
         let imported = export::parse_asset_package(&files)?;
         for blob in &imported.media {
-            self.files.put_media(&blob.file.file_name(), &blob.bytes).await?;
+            self.files
+                .put_media(&blob.file.file_name(), &blob.bytes)
+                .await?;
         }
         let asset = imported.asset;
         let mut changes = Vec::new();
         if let Some(existing) = self.store.asset(&asset.id).await? {
-            changes.push(Change::PutSnapshot(versioning::snapshot(new_id(), &existing.asset, SnapshotReason::PreImport, &now())));
-            changes.push(Change::SetAssetDeleted { id: asset.id.clone(), deleted_at: None });
+            changes.push(Change::PutSnapshot(versioning::snapshot(
+                new_id(),
+                &existing.asset,
+                SnapshotReason::PreImport,
+                &now(),
+            )));
+            changes.push(Change::SetAssetDeleted {
+                id: asset.id.clone(),
+                deleted_at: None,
+            });
         }
         changes.push(Change::PutAsset(asset.clone()));
         let detail = json!({ "package": name, "version": asset.version, "checksum": versioning::checksum(&asset) });

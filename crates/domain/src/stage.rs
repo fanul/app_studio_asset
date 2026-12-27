@@ -37,7 +37,10 @@ pub struct Size {
 
 impl Default for Size {
     fn default() -> Self {
-        Self { width: 1280.0, height: 720.0 }
+        Self {
+            width: 1280.0,
+            height: 720.0,
+        }
     }
 }
 
@@ -53,11 +56,19 @@ pub struct Bounds {
 
 impl Bounds {
     pub fn contains(&self, point: Point) -> bool {
-        point.x > self.x && point.x < self.x + self.width && point.y > self.y && point.y < self.y + self.height
+        point.x > self.x
+            && point.x < self.x + self.width
+            && point.y > self.y
+            && point.y < self.y + self.height
     }
 
     pub fn expanded(&self, margin: f64) -> Bounds {
-        Bounds { x: self.x - margin, y: self.y - margin, width: self.width + 2.0 * margin, height: self.height + 2.0 * margin }
+        Bounds {
+            x: self.x - margin,
+            y: self.y - margin,
+            width: self.width + 2.0 * margin,
+            height: self.height + 2.0 * margin,
+        }
     }
 }
 
@@ -73,7 +84,12 @@ pub struct StageTransform {
 
 impl Default for StageTransform {
     fn default() -> Self {
-        Self { x: 0.0, y: 0.0, rotation: 0.0, scale: 1.0 }
+        Self {
+            x: 0.0,
+            y: 0.0,
+            rotation: 0.0,
+            scale: 1.0,
+        }
     }
 }
 
@@ -292,9 +308,13 @@ impl std::fmt::Display for StageError {
             StageError::NameRequired => write!(f, "stage name is required"),
             StageError::TickRate(rate) => write!(f, "tick rate {rate} is outside 1..=240"),
             StageError::Dimensions => write!(f, "stage dimensions must be between 1 and 16384"),
-            StageError::DuplicateActor(id) => write!(f, "actor or obstacle id `{id}` is used twice"),
+            StageError::DuplicateActor(id) => {
+                write!(f, "actor or obstacle id `{id}` is used twice")
+            }
             StageError::UnknownActor(id) => write!(f, "track refers to unknown actor `{id}`"),
-            StageError::TooLong(ticks) => write!(f, "stage runs {ticks} ticks; the limit is {MAX_TICKS}"),
+            StageError::TooLong(ticks) => {
+                write!(f, "stage runs {ticks} ticks; the limit is {MAX_TICKS}")
+            }
         }
     }
 }
@@ -314,7 +334,12 @@ impl Stage {
         if !valid(self.dimensions.width) || !valid(self.dimensions.height) {
             return Err(StageError::Dimensions);
         }
-        let mut ids: Vec<&str> = self.actors.iter().map(|a| a.id.as_str()).chain(self.obstacles.iter().map(|o| o.id.as_str())).collect();
+        let mut ids: Vec<&str> = self
+            .actors
+            .iter()
+            .map(|a| a.id.as_str())
+            .chain(self.obstacles.iter().map(|o| o.id.as_str()))
+            .collect();
         ids.sort_unstable();
         if let Some(pair) = ids.windows(2).find(|pair| pair[0] == pair[1]) {
             return Err(StageError::DuplicateActor(pair[0].to_string()));
@@ -351,7 +376,11 @@ impl Stage {
     }
 
     pub fn total_ticks(&self) -> u32 {
-        self.schedule().iter().filter_map(|track| track.last().map(|(_, end)| *end)).max().unwrap_or(0)
+        self.schedule()
+            .iter()
+            .filter_map(|track| track.last().map(|(_, end)| *end))
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -360,7 +389,10 @@ fn round3(value: f64) -> f64 {
 }
 
 fn lerp(a: Point, b: Point, t: f64) -> Point {
-    Point { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+    Point {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+    }
 }
 
 fn distance(a: Point, b: Point) -> f64 {
@@ -369,12 +401,18 @@ fn distance(a: Point, b: Point) -> f64 {
 
 /// Quadratic curve from `start` to `end` that passes through `apex` at its midpoint.
 fn arc(start: Point, apex: Point, end: Point, t: f64) -> Point {
-    let control = Point { x: 2.0 * apex.x - (start.x + end.x) / 2.0, y: 2.0 * apex.y - (start.y + end.y) / 2.0 };
+    let control = Point {
+        x: 2.0 * apex.x - (start.x + end.x) / 2.0,
+        y: 2.0 * apex.y - (start.y + end.y) / 2.0,
+    };
     lerp(lerp(start, control, t), lerp(control, end, t), t)
 }
 
 fn polyline(points: &[Point], t: f64) -> Point {
-    let total: f64 = points.windows(2).map(|pair| distance(pair[0], pair[1])).sum();
+    let total: f64 = points
+        .windows(2)
+        .map(|pair| distance(pair[0], pair[1]))
+        .sum();
     if total == 0.0 {
         return points[points.len() - 1];
     }
@@ -404,7 +442,9 @@ pub fn path_position(action: &Action, start: Point, t: f64) -> Point {
                 let (a, b, c) = (lerp(start, *c1, t), lerp(*c1, *c2, t), lerp(*c2, *end, t));
                 lerp(lerp(a, b, t), lerp(b, c, t), t)
             }
-            (PathKind::Bezier, [control, end]) => lerp(lerp(start, *control, t), lerp(*control, *end, t), t),
+            (PathKind::Bezier, [control, end]) => {
+                lerp(lerp(start, *control, t), lerp(*control, *end, t), t)
+            }
             (PathKind::Line, [.., end]) => lerp(start, *end, t),
             (_, rest) => {
                 let mut all = Vec::with_capacity(rest.len() + 1);
@@ -501,7 +541,11 @@ impl Simulation {
         FinalState {
             total_ticks: self.total_ticks,
             digest: self.digest.clone(),
-            actors: self.frames.last().map(|frame| frame.actors.clone()).unwrap_or_default(),
+            actors: self
+                .frames
+                .last()
+                .map(|frame| frame.actors.clone())
+                .unwrap_or_default(),
         }
     }
 }
@@ -530,7 +574,12 @@ pub struct Simulator<'a> {
 impl<'a> Simulator<'a> {
     pub fn new(stage: &'a Stage) -> Result<Self, StageError> {
         stage.check()?;
-        let index: BTreeMap<&str, usize> = stage.actors.iter().enumerate().map(|(i, actor)| (actor.id.as_str(), i)).collect();
+        let index: BTreeMap<&str, usize> = stage
+            .actors
+            .iter()
+            .enumerate()
+            .map(|(i, actor)| (actor.id.as_str(), i))
+            .collect();
         let mut states: Vec<ActorState> = stage
             .actors
             .iter()
@@ -583,7 +632,10 @@ impl<'a> Simulator<'a> {
     }
 
     pub fn frame(&self) -> Frame {
-        Frame { tick: self.tick, actors: self.states.clone() }
+        Frame {
+            tick: self.tick,
+            actors: self.states.clone(),
+        }
     }
 
     /// Advances exactly one tick and returns the new frame.
@@ -604,7 +656,9 @@ impl<'a> Simulator<'a> {
         let stage = self.stage;
         for track_index in 0..stage.tracks.len() {
             let track = &stage.tracks[track_index];
-            let Some(&actor) = self.index.get(track.actor_id.as_str()) else { continue };
+            let Some(&actor) = self.index.get(track.actor_id.as_str()) else {
+                continue;
+            };
             while let Some(action) = track.actions.get(self.cursor[track_index]) {
                 let (start, end) = self.schedule[track_index][self.cursor[track_index]];
                 let instant = start == end;
@@ -612,10 +666,19 @@ impl<'a> Simulator<'a> {
                     break;
                 }
                 let state = &self.states[actor];
-                let origin = self.origin[track_index]
-                    .get_or_insert(Origin { position: Point { x: state.x, y: state.y }, rotation: state.rotation });
+                let origin = self.origin[track_index].get_or_insert(Origin {
+                    position: Point {
+                        x: state.x,
+                        y: state.y,
+                    },
+                    rotation: state.rotation,
+                });
                 let (from, from_rotation) = (origin.position, origin.rotation);
-                let progress = if instant { 1.0 } else { ((tick - start) as f64 / (end - start) as f64).min(1.0) };
+                let progress = if instant {
+                    1.0
+                } else {
+                    ((tick - start) as f64 / (end - start) as f64).min(1.0)
+                };
                 self.perform(actor, action, from, from_rotation, progress, tick - start);
                 if tick < end {
                     break;
@@ -628,7 +691,10 @@ impl<'a> Simulator<'a> {
                     start_tick: start,
                     end_tick: end,
                     start: from,
-                    end: Point { x: state.x, y: state.y },
+                    end: Point {
+                        x: state.x,
+                        y: state.y,
+                    },
                     length: path_length(action, from),
                 });
                 self.origin[track_index] = None;
@@ -638,7 +704,10 @@ impl<'a> Simulator<'a> {
         // Carried actors follow their holder; two passes cover a holder that is itself carried.
         for _ in 0..2 {
             for i in 0..self.states.len() {
-                let holder = self.states[i].held_by.as_deref().and_then(|id| self.index.get(id).copied());
+                let holder = self.states[i]
+                    .held_by
+                    .as_deref()
+                    .and_then(|id| self.index.get(id).copied());
                 if let Some(holder) = holder {
                     self.states[i].x = self.states[holder].x + self.hold_offset[i].x;
                     self.states[i].y = self.states[holder].y + self.hold_offset[i].y;
@@ -652,15 +721,32 @@ impl<'a> Simulator<'a> {
         }
     }
 
-    fn perform(&mut self, actor: usize, action: &Action, from: Point, from_rotation: f64, progress: f64, elapsed: u32) {
+    fn perform(
+        &mut self,
+        actor: usize,
+        action: &Action,
+        from: Point,
+        from_rotation: f64,
+        progress: f64,
+        elapsed: u32,
+    ) {
         let eased = action.easing.apply(progress);
-        let target = action.target_actor_id.as_deref().and_then(|id| self.index.get(id).copied());
-        let target_position = target.map(|i| Point { x: self.states[i].x, y: self.states[i].y });
+        let target = action
+            .target_actor_id
+            .as_deref()
+            .and_then(|id| self.index.get(id).copied());
+        let target_position = target.map(|i| Point {
+            x: self.states[i].x,
+            y: self.states[i].y,
+        });
         let state = &mut self.states[actor];
         state.action_id = Some(action.id.clone());
         match action.action_type {
             ActionType::Move | ActionType::Jump => {
-                let previous = Point { x: state.x, y: state.y };
+                let previous = Point {
+                    x: state.x,
+                    y: state.y,
+                };
                 let next = path_position(action, from, eased);
                 state.x = next.x;
                 state.y = next.y;
@@ -678,8 +764,13 @@ impl<'a> Simulator<'a> {
             }
             ActionType::Wait => {}
             ActionType::Turn => {
-                let here = Point { x: state.x, y: state.y };
-                let goal = target_position.and_then(|there| heading(here, there)).unwrap_or(action.parameters.degrees);
+                let here = Point {
+                    x: state.x,
+                    y: state.y,
+                };
+                let goal = target_position
+                    .and_then(|there| heading(here, there))
+                    .unwrap_or(action.parameters.degrees);
                 state.rotation = from_rotation + turn_delta(from_rotation, goal) * eased;
             }
             ActionType::PlayAnimation => {
@@ -700,7 +791,13 @@ impl<'a> Simulator<'a> {
         if action.action_type != ActionType::Interact {
             return;
         }
-        let Some(target) = action.target_actor_id.as_deref().and_then(|id| self.index.get(id).copied()) else { return };
+        let Some(target) = action
+            .target_actor_id
+            .as_deref()
+            .and_then(|id| self.index.get(id).copied())
+        else {
+            return;
+        };
         if target == actor {
             return;
         }
@@ -745,7 +842,11 @@ fn digest(frames: &[Frame]) -> String {
     format!("{hash:016x}")
 }
 
-fn path_warnings(stage: &Stage, simulation_resolved: &[ResolvedAction], warnings: &mut Vec<StageWarning>) {
+fn path_warnings(
+    stage: &Stage,
+    simulation_resolved: &[ResolvedAction],
+    warnings: &mut Vec<StageWarning>,
+) {
     for resolved in simulation_resolved {
         let action = stage
             .tracks
@@ -769,12 +870,28 @@ fn path_warnings(stage: &Stage, simulation_resolved: &[ResolvedAction], warnings
         for obstacle in &stage.obstacles {
             let bounds = obstacle.world_bounds();
             // A path may start beside or on an obstacle; only the travelled part is checked.
-            let samples = (1..PATH_SAMPLES).map(|step| path_position(action, resolved.start, step as f64 / PATH_SAMPLES as f64));
+            let samples = (1..PATH_SAMPLES).map(|step| {
+                path_position(action, resolved.start, step as f64 / PATH_SAMPLES as f64)
+            });
             let samples: Vec<Point> = samples.collect();
             if bounds.contains(resolved.end) {
-                warn(if jump { WarningCode::LandingInCollision } else { WarningCode::PathIntersectsObstacle }, obstacle);
+                warn(
+                    if jump {
+                        WarningCode::LandingInCollision
+                    } else {
+                        WarningCode::PathIntersectsObstacle
+                    },
+                    obstacle,
+                );
             } else if samples.iter().any(|point| bounds.contains(*point)) {
-                warn(if jump { WarningCode::ArcIntersectsObstacle } else { WarningCode::PathIntersectsObstacle }, obstacle);
+                warn(
+                    if jump {
+                        WarningCode::ArcIntersectsObstacle
+                    } else {
+                        WarningCode::PathIntersectsObstacle
+                    },
+                    obstacle,
+                );
             } else if jump && action.parameters.clearance > 0.0 {
                 let margin = bounds.expanded(action.parameters.clearance);
                 if samples.iter().any(|point| margin.contains(*point)) {
@@ -787,7 +904,10 @@ fn path_warnings(stage: &Stage, simulation_resolved: &[ResolvedAction], warnings
 
 /// Runs the whole stage. `capabilities` maps an actor id to the clips its asset can play;
 /// an actor missing from the map is not checked.
-pub fn simulate(stage: &Stage, capabilities: &BTreeMap<String, Vec<String>>) -> Result<Simulation, StageError> {
+pub fn simulate(
+    stage: &Stage,
+    capabilities: &BTreeMap<String, Vec<String>>,
+) -> Result<Simulation, StageError> {
     let mut simulator = Simulator::new(stage)?;
     let mut frames = vec![simulator.frame()];
     while !simulator.finished() {
@@ -822,7 +942,10 @@ pub fn simulate(stage: &Stage, capabilities: &BTreeMap<String, Vec<String>>) -> 
             {
                 warn(WarningCode::MissingTarget, target);
             }
-            if action.action_type == ActionType::Interact && action.target_actor_id.is_none() && action.target_asset_id.is_none() {
+            if action.action_type == ActionType::Interact
+                && action.target_actor_id.is_none()
+                && action.target_asset_id.is_none()
+            {
                 warn(WarningCode::MissingTarget, "");
             }
         }
@@ -845,7 +968,16 @@ mod tests {
     use super::*;
 
     fn actor(id: &str, x: f64, y: f64) -> Actor {
-        Actor { id: id.into(), asset_id: format!("asset-{id}"), transform: StageTransform { x, y, ..Default::default() }, ..Default::default() }
+        Actor {
+            id: id.into(),
+            asset_id: format!("asset-{id}"),
+            transform: StageTransform {
+                x,
+                y,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
     }
 
     fn action(id: &str, action_type: ActionType, duration: u32, points: &[(f64, f64)]) -> Action {
@@ -862,14 +994,29 @@ mod tests {
         Obstacle {
             id: "crate".into(),
             asset_id: "asset-crate".into(),
-            transform: StageTransform { x, y, ..Default::default() },
-            collision_bounds: Bounds { x: -32.0, y: -64.0, width: 64.0, height: 64.0 },
+            transform: StageTransform {
+                x,
+                y,
+                ..Default::default()
+            },
+            collision_bounds: Bounds {
+                x: -32.0,
+                y: -64.0,
+                width: 64.0,
+                height: 64.0,
+            },
             ..Default::default()
         }
     }
 
     fn stage(tracks: Vec<Track>) -> Stage {
-        Stage { id: "s".into(), name: "Test".into(), actors: vec![actor("hero", 100.0, 400.0), actor("box", 300.0, 400.0)], tracks, ..Default::default() }
+        Stage {
+            id: "s".into(),
+            name: "Test".into(),
+            actors: vec![actor("hero", 100.0, 400.0), actor("box", 300.0, 400.0)],
+            tracks,
+            ..Default::default()
+        }
     }
 
     fn run(stage: &Stage) -> Simulation {
@@ -883,12 +1030,20 @@ mod tests {
 
     #[test]
     fn replay_is_identical() {
-        let mut bezier = action("m", ActionType::Move, 30, &[(150.0, 250.0), (350.0, 250.0), (400.0, 400.0)]);
+        let mut bezier = action(
+            "m",
+            ActionType::Move,
+            30,
+            &[(150.0, 250.0), (350.0, 250.0), (400.0, 400.0)],
+        );
         bezier.path = PathKind::Bezier;
         bezier.easing = Easing::EaseInOut;
         let stage = stage(vec![Track {
             actor_id: "hero".into(),
-            actions: vec![bezier, action("j", ActionType::Jump, 20, &[(450.0, 300.0), (500.0, 400.0)])],
+            actions: vec![
+                bezier,
+                action("j", ActionType::Jump, 20, &[(450.0, 300.0), (500.0, 400.0)]),
+            ],
         }]);
         let first = run(&stage);
         let second = run(&stage);
@@ -905,7 +1060,10 @@ mod tests {
 
     #[test]
     fn stepping_matches_the_full_run() {
-        let stage = stage(vec![Track { actor_id: "hero".into(), actions: vec![action("m", ActionType::Move, 10, &[(200.0, 400.0)])] }]);
+        let stage = stage(vec![Track {
+            actor_id: "hero".into(),
+            actions: vec![action("m", ActionType::Move, 10, &[(200.0, 400.0)])],
+        }]);
         let full = run(&stage);
         let mut simulator = Simulator::new(&stage).unwrap();
         assert_eq!(simulator.frame(), full.frames[0]);
@@ -921,7 +1079,10 @@ mod tests {
         waypoints.path = PathKind::Waypoints;
         let stage = stage(vec![Track {
             actor_id: "hero".into(),
-            actions: vec![waypoints, action("j", ActionType::Jump, 10, &[(200.0, 220.0)])],
+            actions: vec![
+                waypoints,
+                action("j", ActionType::Jump, 10, &[(200.0, 220.0)]),
+            ],
         }]);
         let simulation = run(&stage);
         // Waypoints are travelled at constant speed: 100 up, then 100 right.
@@ -940,8 +1101,14 @@ mod tests {
         let mut late = action("b", ActionType::Move, 10, &[(300.0, 300.0)]);
         late.start_tick = 20;
         let stage = stage(vec![
-            Track { actor_id: "hero".into(), actions: vec![action("a", ActionType::Move, 10, &[(200.0, 400.0)])] },
-            Track { actor_id: "box".into(), actions: vec![late] },
+            Track {
+                actor_id: "hero".into(),
+                actions: vec![action("a", ActionType::Move, 10, &[(200.0, 400.0)])],
+            },
+            Track {
+                actor_id: "box".into(),
+                actions: vec![late],
+            },
         ]);
         let simulation = run(&stage);
         assert_eq!(simulation.total_ticks, 30);
@@ -952,10 +1119,24 @@ mod tests {
 
     #[test]
     fn jump_warnings() {
-        let mut stage = stage(vec![Track { actor_id: "hero".into(), actions: vec![action("j", ActionType::Jump, 20, &[(200.0, 380.0), (300.0, 400.0)])] }]);
+        let mut stage = stage(vec![Track {
+            actor_id: "hero".into(),
+            actions: vec![action(
+                "j",
+                ActionType::Jump,
+                20,
+                &[(200.0, 380.0), (300.0, 400.0)],
+            )],
+        }]);
         stage.actors.truncate(1);
         stage.obstacles = vec![crate_at(200.0, 400.0)];
-        let codes = |stage: &Stage| run(stage).warnings.iter().map(|w| w.code).collect::<Vec<_>>();
+        let codes = |stage: &Stage| {
+            run(stage)
+                .warnings
+                .iter()
+                .map(|w| w.code)
+                .collect::<Vec<_>>()
+        };
 
         // Too low: the arc passes through the crate.
         assert_eq!(codes(&stage), vec![WarningCode::ArcIntersectsObstacle]);
@@ -970,7 +1151,8 @@ mod tests {
         assert_eq!(codes(&stage), vec![WarningCode::InsufficientClearance]);
 
         // Landing inside the crate.
-        stage.tracks[0].actions[0].control_points = vec![Point { x: 150.0, y: 250.0 }, Point { x: 200.0, y: 380.0 }];
+        stage.tracks[0].actions[0].control_points =
+            vec![Point { x: 150.0, y: 250.0 }, Point { x: 200.0, y: 380.0 }];
         assert_eq!(codes(&stage), vec![WarningCode::LandingInCollision]);
     }
 
@@ -980,11 +1162,31 @@ mod tests {
         play.parameters.clip = "attack".into();
         let mut interact = action("i", ActionType::Interact, 5, &[]);
         interact.target_actor_id = Some("ghost".into());
-        let stage = stage(vec![Track { actor_id: "hero".into(), actions: vec![play, action("j", ActionType::Jump, 10, &[(100.0, 300.0)]), interact] }]);
-        let capabilities = BTreeMap::from([("hero".to_string(), vec!["idle".to_string(), "jump".to_string()])]);
+        let stage = stage(vec![Track {
+            actor_id: "hero".into(),
+            actions: vec![
+                play,
+                action("j", ActionType::Jump, 10, &[(100.0, 300.0)]),
+                interact,
+            ],
+        }]);
+        let capabilities = BTreeMap::from([(
+            "hero".to_string(),
+            vec!["idle".to_string(), "jump".to_string()],
+        )]);
         let simulation = simulate(&stage, &capabilities).unwrap();
-        let found: Vec<(WarningCode, &str)> = simulation.warnings.iter().map(|w| (w.code, w.subject.as_str())).collect();
-        assert_eq!(found, vec![(WarningCode::AnimationUnavailable, "attack"), (WarningCode::MissingTarget, "ghost")]);
+        let found: Vec<(WarningCode, &str)> = simulation
+            .warnings
+            .iter()
+            .map(|w| (w.code, w.subject.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (WarningCode::AnimationUnavailable, "attack"),
+                (WarningCode::MissingTarget, "ghost")
+            ]
+        );
         assert_eq!(simulation.frames[5].actors[0].animation, "attack");
     }
 
@@ -1010,7 +1212,10 @@ mod tests {
             ],
         }]);
         let simulation = run(&stage);
-        assert_eq!(simulation.frames[15].actors[1].held_by.as_deref(), Some("hero"));
+        assert_eq!(
+            simulation.frames[15].actors[1].held_by.as_deref(),
+            Some("hero")
+        );
         assert_eq!(at(&simulation, 25, 1), (520.0, 400.0));
         assert_eq!(simulation.frames[30].actors[1].held_by, None);
         assert_eq!(at(&simulation, 40, 1), (520.0, 400.0));
@@ -1021,13 +1226,22 @@ mod tests {
 
     #[test]
     fn rejects_broken_stages() {
-        let mut broken = stage(vec![Track { actor_id: "nobody".into(), actions: vec![] }]);
-        assert_eq!(broken.check(), Err(StageError::UnknownActor("nobody".into())));
+        let mut broken = stage(vec![Track {
+            actor_id: "nobody".into(),
+            actions: vec![],
+        }]);
+        assert_eq!(
+            broken.check(),
+            Err(StageError::UnknownActor("nobody".into()))
+        );
         broken.tracks.clear();
         broken.tick_rate = 0;
         assert_eq!(broken.check(), Err(StageError::TickRate(0)));
         broken.tick_rate = 30;
-        broken.tracks = vec![Track { actor_id: "hero".into(), actions: vec![action("w", ActionType::Wait, MAX_TICKS + 1, &[])] }];
+        broken.tracks = vec![Track {
+            actor_id: "hero".into(),
+            actions: vec![action("w", ActionType::Wait, MAX_TICKS + 1, &[])],
+        }];
         assert_eq!(broken.check(), Err(StageError::TooLong(MAX_TICKS + 1)));
     }
 }

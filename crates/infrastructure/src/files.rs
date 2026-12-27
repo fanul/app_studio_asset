@@ -35,7 +35,9 @@ fn is_media_name(name: &str) -> bool {
     match name.split_once('.') {
         Some((hash, extension)) => {
             hash.len() == 64
-                && hash.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+                && hash
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
                 && (2..=4).contains(&extension.len())
                 && extension.chars().all(|c| c.is_ascii_lowercase())
         }
@@ -44,7 +46,12 @@ fn is_media_name(name: &str) -> bool {
 }
 
 fn is_dir_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !name.starts_with('-')
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !name.starts_with('-')
 }
 
 #[derive(Clone)]
@@ -61,7 +68,11 @@ impl FsFiles {
         // Leftovers from an interrupted write are never referenced by anything.
         if let Ok(entries) = fs::read_dir(root.join("tmp")) {
             for entry in entries.flatten() {
-                let _ = if entry.path().is_dir() { fs::remove_dir_all(entry.path()) } else { fs::remove_file(entry.path()) };
+                let _ = if entry.path().is_dir() {
+                    fs::remove_dir_all(entry.path())
+                } else {
+                    fs::remove_file(entry.path())
+                };
             }
         }
         Ok(Self { root })
@@ -69,7 +80,9 @@ impl FsFiles {
 
     fn staging_path(&self) -> PathBuf {
         let unique = STAGING.fetch_add(1, Ordering::Relaxed);
-        self.root.join("tmp").join(format!("{}-{unique}", std::process::id()))
+        self.root
+            .join("tmp")
+            .join(format!("{}-{unique}", std::process::id()))
     }
 
     fn put_media_sync(&self, file_name: &str, bytes: &[u8]) -> PortResult<()> {
@@ -96,7 +109,11 @@ impl FsFiles {
         }
     }
 
-    fn write_package_sync(&self, dir_name: &str, files: &BTreeMap<String, Vec<u8>>) -> PortResult<String> {
+    fn write_package_sync(
+        &self,
+        dir_name: &str,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> PortResult<String> {
         if !is_dir_name(dir_name) {
             return Err(rejected(format!("`{dir_name}` is not a safe package name")));
         }
@@ -133,9 +150,13 @@ impl FsFiles {
 
     /// `exports/<dir>` or `imports/<dir>`, resolved without ever following user input upward.
     fn package_dir(&self, name: &str) -> PortResult<PathBuf> {
-        let (root, dir) = name.split_once('/').ok_or_else(|| rejected("package name must be exports/<name> or imports/<name>"))?;
+        let (root, dir) = name
+            .split_once('/')
+            .ok_or_else(|| rejected("package name must be exports/<name> or imports/<name>"))?;
         if !PACKAGE_ROOTS.contains(&root) || !is_dir_name(dir) {
-            return Err(rejected("package name must be exports/<name> or imports/<name>"));
+            return Err(rejected(
+                "package name must be exports/<name> or imports/<name>",
+            ));
         }
         let path = self.root.join(root).join(dir);
         if !path.is_dir() {
@@ -155,7 +176,8 @@ impl FsFiles {
                 let path = entry.path();
                 let file_name = entry.file_name().to_string_lossy().to_string();
                 // Build output and editor/OS droppings are not part of a package.
-                if file_name == "target" || file_name == "Cargo.lock" || file_name.starts_with('.') {
+                if file_name == "target" || file_name == "Cargo.lock" || file_name.starts_with('.')
+                {
                     continue;
                 }
                 let metadata = fs::symlink_metadata(&path).map_err(storage)?;
@@ -167,13 +189,21 @@ impl FsFiles {
                     continue;
                 }
                 let relative = path.strip_prefix(&base).map_err(storage)?;
-                let relative: Vec<String> = relative.components().map(|part| part.as_os_str().to_string_lossy().to_string()).collect();
+                let relative: Vec<String> = relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().to_string())
+                    .collect();
                 let relative = relative.join("/");
                 if !is_safe_relative_path(&relative) {
-                    return Err(rejected(format!("`{relative}` is not a safe relative path")));
+                    return Err(rejected(format!(
+                        "`{relative}` is not a safe relative path"
+                    )));
                 }
                 total += metadata.len();
-                if metadata.len() > MAX_MEDIA_BYTES || total > MAX_PACKAGE_BYTES || files.len() >= MAX_PACKAGE_FILES {
+                if metadata.len() > MAX_MEDIA_BYTES
+                    || total > MAX_PACKAGE_BYTES
+                    || files.len() >= MAX_PACKAGE_FILES
+                {
                     return Err(rejected("package is too large"));
                 }
                 files.insert(relative, fs::read(&path).map_err(storage)?);
@@ -185,11 +215,20 @@ impl FsFiles {
     fn packages_sync(&self) -> PortResult<Vec<PackageInfo>> {
         let mut packages = Vec::new();
         for root in PACKAGE_ROOTS {
-            for entry in fs::read_dir(self.root.join(root)).map_err(storage)?.flatten() {
+            for entry in fs::read_dir(self.root.join(root))
+                .map_err(storage)?
+                .flatten()
+            {
                 let name = entry.file_name().to_string_lossy().to_string();
                 let path = entry.path();
-                if is_dir_name(&name) && path.join(CHECKSUM_FILE).is_file() && path.join("asset/manifest.json").is_file() {
-                    packages.push(PackageInfo { name: format!("{root}/{name}"), path: path.display().to_string() });
+                if is_dir_name(&name)
+                    && path.join(CHECKSUM_FILE).is_file()
+                    && path.join("asset/manifest.json").is_file()
+                {
+                    packages.push(PackageInfo {
+                        name: format!("{root}/{name}"),
+                        path: path.display().to_string(),
+                    });
                 }
             }
         }
@@ -198,35 +237,48 @@ impl FsFiles {
     }
 
     /// Filesystem work is blocking; keep it off the async executor threads.
-    async fn blocking<T: Send + 'static>(&self, work: impl FnOnce(FsFiles) -> PortResult<T> + Send + 'static) -> PortResult<T> {
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(FsFiles) -> PortResult<T> + Send + 'static,
+    ) -> PortResult<T> {
         let files = self.clone();
-        tokio::task::spawn_blocking(move || work(files)).await.map_err(storage)?
+        tokio::task::spawn_blocking(move || work(files))
+            .await
+            .map_err(storage)?
     }
 }
 
 impl Files for FsFiles {
     async fn put_media(&self, file_name: &str, bytes: &[u8]) -> PortResult<()> {
         let (file_name, bytes) = (file_name.to_string(), bytes.to_vec());
-        self.blocking(move |files| files.put_media_sync(&file_name, &bytes)).await
+        self.blocking(move |files| files.put_media_sync(&file_name, &bytes))
+            .await
     }
 
     async fn media(&self, file_name: &str) -> PortResult<Option<Vec<u8>>> {
         let file_name = file_name.to_string();
-        self.blocking(move |files| files.media_sync(&file_name)).await
+        self.blocking(move |files| files.media_sync(&file_name))
+            .await
     }
 
     async fn has_media(&self, file_name: &str) -> PortResult<bool> {
         Ok(is_media_name(file_name) && self.root.join("media").join(file_name).is_file())
     }
 
-    async fn write_package(&self, dir_name: &str, package: &BTreeMap<String, Vec<u8>>) -> PortResult<String> {
+    async fn write_package(
+        &self,
+        dir_name: &str,
+        package: &BTreeMap<String, Vec<u8>>,
+    ) -> PortResult<String> {
         let (dir_name, package) = (dir_name.to_string(), package.clone());
-        self.blocking(move |files| files.write_package_sync(&dir_name, &package)).await
+        self.blocking(move |files| files.write_package_sync(&dir_name, &package))
+            .await
     }
 
     async fn read_package(&self, name: &str) -> PortResult<BTreeMap<String, Vec<u8>>> {
         let name = name.to_string();
-        self.blocking(move |files| files.read_package_sync(&name)).await
+        self.blocking(move |files| files.read_package_sync(&name))
+            .await
     }
 
     async fn packages(&self) -> PortResult<Vec<PackageInfo>> {

@@ -8,14 +8,22 @@ pub const GRIP_IDS: [&str; 3] = ["left-hand", "right-hand", "two-hand"];
 /// author to place them instead of trusting a guessed default.
 pub fn default_profile() -> ItemProfile {
     ItemProfile {
-        dimensions: Dimensions { width: 0.3, height: 0.3, depth: 0.3 },
+        dimensions: Dimensions {
+            width: 0.3,
+            height: 0.3,
+            depth: 0.3,
+        },
         scale_unit: "m".to_string(),
         ..ItemProfile::default()
     }
 }
 
 pub fn find_anchor<'a>(profile: &'a ItemProfile, id: &str) -> Option<&'a Anchor> {
-    profile.grip_anchors.iter().chain(&profile.attachment_anchors).find(|anchor| anchor.id == id)
+    profile
+        .grip_anchors
+        .iter()
+        .chain(&profile.attachment_anchors)
+        .find(|anchor| anchor.id == id)
 }
 
 pub fn has_anchor(profile: &ItemProfile) -> bool {

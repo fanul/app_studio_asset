@@ -48,7 +48,11 @@ impl<S: Store, F: Files> Studio<S, F> {
             .into_iter()
             .filter(|stored| include_deleted == stored.deleted_at.is_some())
             .filter(|stored| assets::matches_filter(&stored.asset, filter))
-            .map(|stored| AssetView { footprint: staging::footprint(&stored.asset), asset: stored.asset, deleted_at: stored.deleted_at })
+            .map(|stored| AssetView {
+                footprint: staging::footprint(&stored.asset),
+                asset: stored.asset,
+                deleted_at: stored.deleted_at,
+            })
             .collect();
         views.sort_by(|a, b| b.asset.updated_at.cmp(&a.asset.updated_at));
         Ok(views)
@@ -66,8 +70,14 @@ impl<S: Store, F: Files> Studio<S, F> {
 
     /// A slug no other asset (deleted ones included) uses.
     pub(crate) async fn unique_slug(&self, wanted: &str, own_id: &str) -> AppResult<String> {
-        let taken: Vec<String> =
-            self.store.assets().await?.into_iter().filter(|stored| stored.asset.id != own_id).map(|stored| stored.asset.slug).collect();
+        let taken: Vec<String> = self
+            .store
+            .assets()
+            .await?
+            .into_iter()
+            .filter(|stored| stored.asset.id != own_id)
+            .map(|stored| stored.asset.slug)
+            .collect();
         let mut slug = wanted.to_string();
         let mut suffix = 2;
         while taken.contains(&slug) {
@@ -102,7 +112,12 @@ impl<S: Store, F: Files> Studio<S, F> {
         asset.slug = self.unique_slug(&asset.slug, &asset.id).await?;
         self.prepare(&mut asset).await?;
         let detail = json!({ "type": asset.asset_type.as_str(), "template_id": new.template_id });
-        self.store.commit(vec![Change::PutAsset(asset.clone()), audit(ctx, "asset.create", "asset", &asset.id, detail)]).await?;
+        self.store
+            .commit(vec![
+                Change::PutAsset(asset.clone()),
+                audit(ctx, "asset.create", "asset", &asset.id, detail),
+            ])
+            .await?;
         self.saved(asset).await
     }
 
@@ -122,12 +137,22 @@ impl<S: Store, F: Files> Studio<S, F> {
             ..incoming
         };
         self.prepare(&mut asset).await?;
-        let paths: Vec<String> = versioning::diff(&stored, &asset).into_iter().map(|change| change.path).filter(|path| path != "/updated_at").take(24).collect();
+        let paths: Vec<String> = versioning::diff(&stored, &asset)
+            .into_iter()
+            .map(|change| change.path)
+            .filter(|path| path != "/updated_at")
+            .take(24)
+            .collect();
         if paths.is_empty() {
             return self.saved(stored).await;
         }
         let detail = json!({ "changed": paths });
-        self.store.commit(vec![Change::PutAsset(asset.clone()), audit(ctx, "asset.update", "asset", id, detail)]).await?;
+        self.store
+            .commit(vec![
+                Change::PutAsset(asset.clone()),
+                audit(ctx, "asset.update", "asset", id, detail),
+            ])
+            .await?;
         self.saved(asset).await
     }
 
@@ -157,7 +182,11 @@ impl<S: Store, F: Files> Studio<S, F> {
     async fn commit_version(&self, ctx: &Ctx, action: &str, asset: &Asset) -> AppResult<()> {
         let snapshot = versioning::snapshot(new_id(), asset, SnapshotReason::Save, &now());
         let detail = json!({ "version": asset.version, "checksum": snapshot.checksum });
-        let changes = vec![Change::PutAsset(asset.clone()), Change::PutSnapshot(snapshot), audit(ctx, action, "asset", &asset.id, detail)];
+        let changes = vec![
+            Change::PutAsset(asset.clone()),
+            Change::PutSnapshot(snapshot),
+            audit(ctx, action, "asset", &asset.id, detail),
+        ];
         Ok(self.store.commit(changes).await?)
     }
 
@@ -167,15 +196,28 @@ impl<S: Store, F: Files> Studio<S, F> {
         let snapshot = versioning::snapshot(new_id(), &asset, SnapshotReason::PreDelete, &now());
         let changes = vec![
             Change::PutSnapshot(snapshot),
-            Change::SetAssetDeleted { id: id.to_string(), deleted_at: Some(now()) },
+            Change::SetAssetDeleted {
+                id: id.to_string(),
+                deleted_at: Some(now()),
+            },
             audit(ctx, "asset.delete", "asset", id, json!({})),
         ];
         Ok(self.store.commit(changes).await?)
     }
 
     pub async fn restore(&self, ctx: &Ctx, id: &str) -> AppResult<Saved> {
-        let stored = self.store.asset(id).await?.ok_or_else(|| AppError::NotFound(format!("asset {id}")))?;
-        let changes = vec![Change::SetAssetDeleted { id: id.to_string(), deleted_at: None }, audit(ctx, "asset.restore", "asset", id, json!({}))];
+        let stored = self
+            .store
+            .asset(id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("asset {id}")))?;
+        let changes = vec![
+            Change::SetAssetDeleted {
+                id: id.to_string(),
+                deleted_at: None,
+            },
+            audit(ctx, "asset.restore", "asset", id, json!({})),
+        ];
         self.store.commit(changes).await?;
         self.saved(stored.asset).await
     }
@@ -201,31 +243,60 @@ impl<S: Store, F: Files> Studio<S, F> {
             return self.live_asset(id).await;
         }
         let snapshots = self.store.snapshots(id).await?;
-        let found = snapshots.into_iter().find(|snapshot| snapshot.id == reference);
-        found.map(|snapshot| snapshot.manifest).ok_or_else(|| AppError::NotFound(format!("snapshot {reference}")))
+        let found = snapshots
+            .into_iter()
+            .find(|snapshot| snapshot.id == reference);
+        found
+            .map(|snapshot| snapshot.manifest)
+            .ok_or_else(|| AppError::NotFound(format!("snapshot {reference}")))
     }
 
     pub async fn diff(&self, id: &str, from: &str, to: &str) -> AppResult<Vec<versioning::Change>> {
-        Ok(versioning::diff(&self.manifest_at(id, from).await?, &self.manifest_at(id, to).await?))
+        Ok(versioning::diff(
+            &self.manifest_at(id, from).await?,
+            &self.manifest_at(id, to).await?,
+        ))
     }
 
     /// Brings a snapshot back. The current state is snapshotted first, so this is undoable.
-    pub async fn restore_snapshot(&self, ctx: &Ctx, id: &str, snapshot_id: &str) -> AppResult<Saved> {
+    pub async fn restore_snapshot(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        snapshot_id: &str,
+    ) -> AppResult<Saved> {
         let current = self.live_asset(id).await?;
         let mut asset = self.manifest_at(id, snapshot_id).await?;
         asset.version = current.version;
         self.prepare(&mut asset).await?;
         let changes = vec![
-            Change::PutSnapshot(versioning::snapshot(new_id(), &current, SnapshotReason::PreRestore, &now())),
+            Change::PutSnapshot(versioning::snapshot(
+                new_id(),
+                &current,
+                SnapshotReason::PreRestore,
+                &now(),
+            )),
             Change::PutAsset(asset.clone()),
-            audit(ctx, "asset.restore_snapshot", "asset", id, json!({ "snapshot_id": snapshot_id })),
+            audit(
+                ctx,
+                "asset.restore_snapshot",
+                "asset",
+                id,
+                json!({ "snapshot_id": snapshot_id }),
+            ),
         ];
         self.store.commit(changes).await?;
         self.saved(asset).await
     }
 
     pub async fn suggest_tags(&self, partial: &str) -> AppResult<Vec<String>> {
-        let mut known: Vec<String> = self.store.assets().await?.into_iter().flat_map(|stored| stored.asset.tags).collect();
+        let mut known: Vec<String> = self
+            .store
+            .assets()
+            .await?
+            .into_iter()
+            .flat_map(|stored| stored.asset.tags)
+            .collect();
         known.sort();
         known.dedup();
         Ok(assets::suggest_tags(&known, partial))
@@ -236,11 +307,22 @@ impl<S: Store, F: Files> Studio<S, F> {
         let file = domain::media::inspect(name, bytes)?;
         self.files.put_media(&file.file_name(), bytes).await?;
         let detail = json!({ "name": file.name, "mime": file.mime, "size": file.size });
-        self.store.commit(vec![audit(ctx, "media.upload", "media", &file.sha256, detail)]).await?;
+        self.store
+            .commit(vec![audit(
+                ctx,
+                "media.upload",
+                "media",
+                &file.sha256,
+                detail,
+            )])
+            .await?;
         Ok(file)
     }
 
     pub async fn media(&self, file_name: &str) -> AppResult<Vec<u8>> {
-        self.files.media(file_name).await?.ok_or_else(|| AppError::NotFound(format!("media {file_name}")))
+        self.files
+            .media(file_name)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("media {file_name}")))
     }
 }

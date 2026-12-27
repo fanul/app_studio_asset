@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 pub type TestStudio = Studio<SqliteStore, FsFiles>;
 
 pub fn ctx() -> Ctx {
-    Ctx { correlation_id: "test".to_string() }
+    Ctx {
+        correlation_id: "test".to_string(),
+    }
 }
 
 pub fn temp_dir(label: &str) -> PathBuf {
@@ -26,22 +28,56 @@ pub async fn open(dir: &Path) -> TestStudio {
 }
 
 pub fn svg(label: &str) -> Vec<u8> {
-    format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><title>{label}</title></svg>").into_bytes()
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><title>{label}</title></svg>"
+    )
+    .into_bytes()
 }
 
 pub async fn create(studio: &TestStudio, asset_type: AssetType, name: &str) -> Asset {
-    studio.create(&ctx(), NewAsset { asset_type, name: name.to_string(), template_id: None }).await.unwrap().asset
+    studio
+        .create(
+            &ctx(),
+            NewAsset {
+                asset_type,
+                name: name.to_string(),
+                template_id: None,
+            },
+        )
+        .await
+        .unwrap()
+        .asset
 }
 
 /// A generated, licensed asset: complete enough to pass the quality gate.
-pub async fn generated(studio: &TestStudio, asset_type: AssetType, name: &str, prompt: &str, seed: u32) -> Asset {
+pub async fn generated(
+    studio: &TestStudio,
+    asset_type: AssetType,
+    name: &str,
+    prompt: &str,
+    seed: u32,
+) -> Asset {
     let asset = create(studio, asset_type, name).await;
-    let request = GenerateRequest { asset_id: Some(asset.id.clone()), asset_type, prompt: prompt.to_string(), seed, variants: 1, ..GenerateRequest::default() };
+    let request = GenerateRequest {
+        asset_id: Some(asset.id.clone()),
+        asset_type,
+        prompt: prompt.to_string(),
+        seed,
+        variants: 1,
+        ..GenerateRequest::default()
+    };
     let candidates = studio.generate(&ctx(), request).await.unwrap();
-    let mut asset = studio.approve(&ctx(), &candidates[0].id).await.unwrap().asset;
+    let mut asset = studio
+        .approve(&ctx(), &candidates[0].id)
+        .await
+        .unwrap()
+        .asset;
     asset.license = "CC-BY-4.0".to_string();
     asset.author = "Test Author".to_string();
-    let Saved { asset, .. } = studio.update(&ctx(), &asset.id.clone(), asset).await.unwrap();
+    let Saved { asset, .. } = studio
+        .update(&ctx(), &asset.id.clone(), asset)
+        .await
+        .unwrap();
     asset
 }
 
@@ -50,6 +86,10 @@ pub fn copy_dir(from: &Path, to: &Path) {
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
         let target = to.join(entry.file_name());
-        if entry.path().is_dir() { copy_dir(&entry.path(), &target) } else { std::fs::copy(entry.path(), target).map(|_| ()).unwrap() }
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target)
+        } else {
+            std::fs::copy(entry.path(), target).map(|_| ()).unwrap()
+        }
     }
 }

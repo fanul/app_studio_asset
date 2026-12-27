@@ -141,7 +141,12 @@ pub struct Transform {
 
 impl Default for Transform {
     fn default() -> Self {
-        Self { x: 0.0, y: 0.0, rotation: 0.0, scale: 1.0 }
+        Self {
+            x: 0.0,
+            y: 0.0,
+            rotation: 0.0,
+            scale: 1.0,
+        }
     }
 }
 
@@ -397,24 +402,34 @@ impl Asset {
     /// All anchors of an item: grips, then attachment anchors.
     pub fn anchors(&self) -> Vec<&Anchor> {
         match &self.item {
-            Some(profile) => profile.grip_anchors.iter().chain(&profile.attachment_anchors).collect(),
+            Some(profile) => profile
+                .grip_anchors
+                .iter()
+                .chain(&profile.attachment_anchors)
+                .collect(),
             None => Vec::new(),
         }
     }
 
     pub fn reference(&self, view: View) -> Option<&ReferenceImage> {
-        self.reference_images.iter().find(|image| image.view == view)
+        self.reference_images
+            .iter()
+            .find(|image| image.view == view)
     }
 
     /// Every media file this manifest points at, deduplicated by hash.
     pub fn media_files(&self) -> Vec<&MediaFile> {
         let mut files: Vec<&MediaFile> = Vec::new();
-        let variant_images = self.variants.iter().flat_map(|variant| &variant.reference_images);
-        let all = self
-            .thumbnail
+        let variant_images = self
+            .variants
             .iter()
-            .chain(&self.files)
-            .chain(self.reference_images.iter().chain(variant_images).map(|image| &image.file));
+            .flat_map(|variant| &variant.reference_images);
+        let all = self.thumbnail.iter().chain(&self.files).chain(
+            self.reference_images
+                .iter()
+                .chain(variant_images)
+                .map(|image| &image.file),
+        );
         for file in all {
             if !files.iter().any(|known| known.sha256 == file.sha256) {
                 files.push(file);
@@ -436,7 +451,10 @@ impl Asset {
 
     /// The parent with one variant's overrides applied.
     pub fn resolve_variant(&self, variant_id: &str) -> Option<Asset> {
-        let variant = self.variants.iter().find(|variant| variant.id == variant_id)?;
+        let variant = self
+            .variants
+            .iter()
+            .find(|variant| variant.id == variant_id)?;
         let mut value = serde_json::to_value(self).ok()?;
         if let Value::Object(patch) = &variant.overrides {
             for (key, change) in patch {

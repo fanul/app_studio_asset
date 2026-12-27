@@ -37,7 +37,10 @@ impl Rng {
         let mut pool: Vec<&str> = options.to_vec();
         let mut chosen = Vec::new();
         while chosen.len() < count && !pool.is_empty() {
-            chosen.push(pool.remove((self.next() % pool.len() as u64) as usize).to_string());
+            chosen.push(
+                pool.remove((self.next() % pool.len() as u64) as usize)
+                    .to_string(),
+            );
         }
         chosen
     }
@@ -70,18 +73,50 @@ const STYLES: [&str; 5] = ["pixel", "soft-3d", "flat-vector", "cel-shaded", "pai
 const SHAPES: [&str; 4] = ["round", "angular", "blocky", "slender"];
 const CHARACTER_PROPORTIONS: [&str; 4] = ["2.5 heads", "4 heads", "6 heads", "7.5 heads"];
 const SKIN_TONES: [&str; 5] = ["#f2c9a1", "#e0a878", "#c68650", "#9a5f38", "#6b4226"];
-const HAIR_COLORS: [(&str, &str); 5] =
-    [("black", "#1f1b1b"), ("brown", "#5a3a22"), ("auburn", "#8a3b1e"), ("blond", "#d9b45a"), ("silver", "#c9ccd1")];
+const HAIR_COLORS: [(&str, &str); 5] = [
+    ("black", "#1f1b1b"),
+    ("brown", "#5a3a22"),
+    ("auburn", "#8a3b1e"),
+    ("blond", "#d9b45a"),
+    ("silver", "#c9ccd1"),
+];
 const HAIR_STYLES: [&str; 5] = ["short", "long", "tied-back", "curly", "cropped"];
-const ARCHETYPES: [&str; 6] = ["explorer", "medic", "knight", "mage", "engineer", "merchant"];
-const FACES: [&str; 4] = ["round eyes, small nose", "narrow eyes, strong jaw", "wide eyes, freckles", "calm eyes, thick brows"];
+const ARCHETYPES: [&str; 6] = [
+    "explorer", "medic", "knight", "mage", "engineer", "merchant",
+];
+const FACES: [&str; 4] = [
+    "round eyes, small nose",
+    "narrow eyes, strong jaw",
+    "wide eyes, freckles",
+    "calm eyes, thick brows",
+];
 const EXPRESSIONS: [&str; 6] = ["happy", "sad", "angry", "surprised", "focused", "tired"];
-const CHARACTER_TRAITS: [&str; 6] =
-    ["scar across the left brow", "always wears a scarf", "mismatched gloves", "round glasses", "braided side lock", "badge on the chest"];
-const ITEM_TRAITS: [&str; 6] =
-    ["chipped corner", "engraved maker's mark", "wrapped handle", "brass corner caps", "painted stripe", "rope loop"];
-const DESCRIPTORS: [&str; 8] =
-    ["clean outline", "readable silhouette", "soft rim light", "flat shading", "bold shapes", "muted shadows", "crisp edges", "hand-drawn feel"];
+const CHARACTER_TRAITS: [&str; 6] = [
+    "scar across the left brow",
+    "always wears a scarf",
+    "mismatched gloves",
+    "round glasses",
+    "braided side lock",
+    "badge on the chest",
+];
+const ITEM_TRAITS: [&str; 6] = [
+    "chipped corner",
+    "engraved maker's mark",
+    "wrapped handle",
+    "brass corner caps",
+    "painted stripe",
+    "rope loop",
+];
+const DESCRIPTORS: [&str; 8] = [
+    "clean outline",
+    "readable silhouette",
+    "soft rim light",
+    "flat shading",
+    "bold shapes",
+    "muted shadows",
+    "crisp edges",
+    "hand-drawn feel",
+];
 const EXTRA_POSES: [&str; 5] = ["run", "jump", "attack", "interact", "sit"];
 const CATEGORIES: [&str; 6] = ["crate", "sword", "bottle", "shield", "staff", "lamp"];
 
@@ -114,11 +149,18 @@ const KEYWORDS: [(&str, &str); 22] = [
 fn keyword(prompt: &str, allowed: &[&str]) -> Option<String> {
     let prompt = prompt.to_lowercase();
     let words: Vec<&str> = prompt.split(|c: char| !c.is_alphanumeric()).collect();
-    KEYWORDS.iter().find(|(word, target)| allowed.contains(target) && words.contains(word)).map(|(_, target)| target.to_string())
+    KEYWORDS
+        .iter()
+        .find(|(word, target)| allowed.contains(target) && words.contains(word))
+        .map(|(_, target)| target.to_string())
 }
 
 fn anchor(id: &str, x: f64, y: f64) -> Anchor {
-    Anchor { id: id.to_string(), position: Vec2 { x, y }, rotation: 0.0 }
+    Anchor {
+        id: id.to_string(),
+        position: Vec2 { x, y },
+        rotation: 0.0,
+    }
 }
 
 /// A full proposal for `base`. Which parts of it are actually used is decided afterwards
@@ -130,16 +172,27 @@ pub fn propose(base: &Asset, prompt: &str, seed: u32) -> Asset {
     let hue = rng.next() % 360;
     let skin = rng.pick(&SKIN_TONES);
     let (hair_name, hair_hex) = HAIR_COLORS[(rng.next() % HAIR_COLORS.len() as u64) as usize];
-    asset.palette = vec![hsl_hex(hue, 0.55, 0.42), hsl_hex(hue + 150, 0.4, 0.55), hsl_hex(hue + 40, 0.7, 0.55), skin, hair_hex.to_string()];
+    asset.palette = vec![
+        hsl_hex(hue, 0.55, 0.42),
+        hsl_hex(hue + 150, 0.4, 0.55),
+        hsl_hex(hue + 40, 0.7, 0.55),
+        skin,
+        hair_hex.to_string(),
+    ];
 
     let style = rng.pick(&STYLES);
     let shape = rng.pick(&SHAPES);
     asset.consistency.visual_style = style.clone();
     asset.consistency.shape_language = shape.clone();
     asset.consistency.preferred_descriptors = rng.pick_some(&DESCRIPTORS, 3);
-    asset.consistency.forbidden_descriptors = vec!["photorealistic".into(), "text".into(), "watermark".into()];
+    asset.consistency.forbidden_descriptors =
+        vec!["photorealistic".into(), "text".into(), "watermark".into()];
     asset.consistency.negative_constraints = vec!["cropped".into(), "extra limbs".into()];
-    let subject = if prompt.trim().is_empty() { base.name.clone() } else { prompt.trim().to_string() };
+    let subject = if prompt.trim().is_empty() {
+        base.name.clone()
+    } else {
+        prompt.trim().to_string()
+    };
     asset.description = format!("{subject}. {style} style, {shape} shapes.");
 
     if let Some(profile) = &mut asset.character {
@@ -158,12 +211,25 @@ pub fn propose(base: &Asset, prompt: &str, seed: u32) -> Asset {
         profile.skin = asset.palette[3].clone();
         profile.hair = format!("{} {hair_name}", rng.pick(&HAIR_STYLES));
         profile.facial_features = rng.pick(&FACES);
-        profile.expression_set = [vec!["neutral".to_string()], rng.pick_some(&EXPRESSIONS, 3)].concat();
-        profile.allowed_poses = [vec!["idle".to_string(), "walk".to_string(), "holding".to_string()], rng.pick_some(&EXTRA_POSES, 2)].concat();
+        profile.expression_set =
+            [vec!["neutral".to_string()], rng.pick_some(&EXPRESSIONS, 3)].concat();
+        profile.allowed_poses = [
+            vec![
+                "idle".to_string(),
+                "walk".to_string(),
+                "holding".to_string(),
+            ],
+            rng.pick_some(&EXTRA_POSES, 2),
+        ]
+        .concat();
         profile.silhouette_notes = format!("{shape} silhouette, {} build", profile.archetype);
         let reach = rng.range(0.24, 0.3);
         for slot in &mut profile.hand_slots {
-            let side = if slot.id.starts_with("left") { 1.0 - reach } else { reach };
+            let side = if slot.id.starts_with("left") {
+                1.0 - reach
+            } else {
+                reach
+            };
             slot.position = Vec2 { x: side, y: 0.56 };
         }
     }
@@ -171,28 +237,83 @@ pub fn propose(base: &Asset, prompt: &str, seed: u32) -> Asset {
     if let Some(profile) = &mut asset.item {
         let category = keyword(prompt, &CATEGORIES).unwrap_or_else(|| rng.pick(&CATEGORIES));
         let (width, height, depth, material) = match category.as_str() {
-            "crate" => (rng.range(0.5, 0.8), rng.range(0.5, 0.8), rng.range(0.5, 0.8), "wood"),
+            "crate" => (
+                rng.range(0.5, 0.8),
+                rng.range(0.5, 0.8),
+                rng.range(0.5, 0.8),
+                "wood",
+            ),
             "sword" => (rng.range(0.1, 0.16), rng.range(0.8, 1.1), 0.04, "metal"),
             "bottle" => (rng.range(0.1, 0.16), rng.range(0.22, 0.34), 0.12, "glass"),
             "shield" => (rng.range(0.5, 0.65), rng.range(0.6, 0.8), 0.08, "metal"),
             "staff" => (rng.range(0.08, 0.12), rng.range(1.3, 1.7), 0.08, "wood"),
             _ => (rng.range(0.18, 0.26), rng.range(0.3, 0.42), 0.2, "metal"),
         };
-        profile.dimensions = domain::manifest::Dimensions { width, height, depth };
-        profile.bounding_box = Some(Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });
-        profile.collision_bounds = Some(Rect { x: 0.04, y: 0.04, width: 0.92, height: 0.96 });
+        profile.dimensions = domain::manifest::Dimensions {
+            width,
+            height,
+            depth,
+        };
+        profile.bounding_box = Some(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        });
+        profile.collision_bounds = Some(Rect {
+            x: 0.04,
+            y: 0.04,
+            width: 0.92,
+            height: 0.96,
+        });
         profile.default_orientation = 0.0;
         profile.material = material.to_string();
         profile.compatible_rigs = vec![domain::characters::DEFAULT_RIG.to_string()];
-        let (grips, attachments, pivot, states): (Vec<Anchor>, Vec<Anchor>, Vec2, &[&str]) = match category.as_str() {
-            "crate" => (vec![anchor("two-hand", 0.5, 0.5)], vec![anchor("top", 0.5, 0.0)], Vec2 { x: 0.5, y: 1.0 }, &["closed", "open", "intact", "damaged"]),
-            "sword" | "staff" => {
-                (vec![anchor("right-hand", 0.5, 0.86), anchor("left-hand", 0.5, 0.86)], vec![anchor("tip", 0.5, 0.0)], Vec2 { x: 0.5, y: 0.86 }, &["intact", "damaged"])
-            }
-            "bottle" => (vec![anchor("right-hand", 0.5, 0.6), anchor("left-hand", 0.5, 0.6)], vec![anchor("cap", 0.5, 0.0)], Vec2 { x: 0.5, y: 1.0 }, &["empty", "filled"]),
-            "shield" => (vec![anchor("left-hand", 0.5, 0.5), anchor("right-hand", 0.5, 0.5)], vec![anchor("back", 0.5, 0.5)], Vec2 { x: 0.5, y: 0.5 }, &["intact", "damaged"]),
-            _ => (vec![anchor("right-hand", 0.5, 0.1), anchor("left-hand", 0.5, 0.1)], vec![anchor("base", 0.5, 1.0)], Vec2 { x: 0.5, y: 1.0 }, &["off", "on"]),
-        };
+        let (grips, attachments, pivot, states): (Vec<Anchor>, Vec<Anchor>, Vec2, &[&str]) =
+            match category.as_str() {
+                "crate" => (
+                    vec![anchor("two-hand", 0.5, 0.5)],
+                    vec![anchor("top", 0.5, 0.0)],
+                    Vec2 { x: 0.5, y: 1.0 },
+                    &["closed", "open", "intact", "damaged"],
+                ),
+                "sword" | "staff" => (
+                    vec![
+                        anchor("right-hand", 0.5, 0.86),
+                        anchor("left-hand", 0.5, 0.86),
+                    ],
+                    vec![anchor("tip", 0.5, 0.0)],
+                    Vec2 { x: 0.5, y: 0.86 },
+                    &["intact", "damaged"],
+                ),
+                "bottle" => (
+                    vec![
+                        anchor("right-hand", 0.5, 0.6),
+                        anchor("left-hand", 0.5, 0.6),
+                    ],
+                    vec![anchor("cap", 0.5, 0.0)],
+                    Vec2 { x: 0.5, y: 1.0 },
+                    &["empty", "filled"],
+                ),
+                "shield" => (
+                    vec![
+                        anchor("left-hand", 0.5, 0.5),
+                        anchor("right-hand", 0.5, 0.5),
+                    ],
+                    vec![anchor("back", 0.5, 0.5)],
+                    Vec2 { x: 0.5, y: 0.5 },
+                    &["intact", "damaged"],
+                ),
+                _ => (
+                    vec![
+                        anchor("right-hand", 0.5, 0.1),
+                        anchor("left-hand", 0.5, 0.1),
+                    ],
+                    vec![anchor("base", 0.5, 1.0)],
+                    Vec2 { x: 0.5, y: 1.0 },
+                    &["off", "on"],
+                ),
+            };
         profile.grip_anchors = grips;
         profile.attachment_anchors = attachments;
         profile.pivot = Some(pivot);
@@ -200,7 +321,14 @@ pub fn propose(base: &Asset, prompt: &str, seed: u32) -> Asset {
         profile.color_variants = vec![asset.palette[0].clone(), asset.palette[1].clone()];
         profile.silhouette_notes = format!("{shape} {category}");
         profile.category = category;
-        asset.consistency.proportions = if height > width * 1.5 { "elongated" } else if width > height * 1.5 { "wide" } else { "compact" }.to_string();
+        asset.consistency.proportions = if height > width * 1.5 {
+            "elongated"
+        } else if width > height * 1.5 {
+            "wide"
+        } else {
+            "compact"
+        }
+        .to_string();
         asset.consistency.immutable_identity_traits = rng.pick_some(&ITEM_TRAITS, 2);
         asset.consistency.materials = vec![material.to_string()];
     }
@@ -208,26 +336,49 @@ pub fn propose(base: &Asset, prompt: &str, seed: u32) -> Asset {
 }
 
 fn color(asset: &Asset, index: usize, fallback: &str) -> String {
-    let valid = |text: &&String| text.len() == 7 && text.starts_with('#') && text[1..].chars().all(|c| c.is_ascii_hexdigit());
-    asset.palette.get(index).filter(valid).cloned().unwrap_or_else(|| fallback.to_string())
+    let valid = |text: &&String| {
+        text.len() == 7 && text.starts_with('#') && text[1..].chars().all(|c| c.is_ascii_hexdigit())
+    };
+    asset
+        .palette
+        .get(index)
+        .filter(valid)
+        .cloned()
+        .unwrap_or_else(|| fallback.to_string())
 }
 
 fn svg(body: String) -> String {
-    format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\" width=\"512\" height=\"512\">{body}</svg>")
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\" width=\"512\" height=\"512\">{body}</svg>"
+    )
 }
 
 fn rect(x: f64, y: f64, width: f64, height: f64, radius: f64, fill: &str) -> String {
-    format!("<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{width:.1}\" height=\"{height:.1}\" rx=\"{radius:.1}\" fill=\"{fill}\"/>")
+    format!(
+        "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{width:.1}\" height=\"{height:.1}\" rx=\"{radius:.1}\" fill=\"{fill}\"/>"
+    )
 }
 
 fn ellipse(cx: f64, cy: f64, rx: f64, ry: f64, fill: &str) -> String {
-    format!("<ellipse cx=\"{cx:.1}\" cy=\"{cy:.1}\" rx=\"{rx:.1}\" ry=\"{ry:.1}\" fill=\"{fill}\"/>")
+    format!(
+        "<ellipse cx=\"{cx:.1}\" cy=\"{cy:.1}\" rx=\"{rx:.1}\" ry=\"{ry:.1}\" fill=\"{fill}\"/>"
+    )
 }
 
 fn render_character(asset: &Asset, view: View) -> String {
-    let (primary, secondary, accent) = (color(asset, 0, "#3f6f8f"), color(asset, 1, "#8f6f3f"), color(asset, 2, "#d9a441"));
+    let (primary, secondary, accent) = (
+        color(asset, 0, "#3f6f8f"),
+        color(asset, 1, "#8f6f3f"),
+        color(asset, 2, "#d9a441"),
+    );
     let (skin, hair) = (color(asset, 3, "#e0a878"), color(asset, 4, "#3a2a1f"));
-    let heads: f64 = asset.consistency.proportions.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(5.0);
+    let heads: f64 = asset
+        .consistency
+        .proportions
+        .split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(5.0);
     let heads = heads.clamp(2.0, 9.0);
     let (corner, girth) = match asset.consistency.shape_language.as_str() {
         "round" => (0.5, 1.15),
@@ -248,11 +399,35 @@ fn render_character(asset: &Asset, view: View) -> String {
         out += &ellipse(256.0, 256.0, width * 0.75, width * 0.42, &primary);
         if view == View::Top {
             out += &ellipse(256.0, 256.0, radius * 0.9, radius * 0.9, &hair);
-            out += &ellipse(256.0 - width * 0.7, 256.0, radius * 0.3, radius * 0.3, &skin);
-            out += &ellipse(256.0 + width * 0.7, 256.0, radius * 0.3, radius * 0.3, &skin);
+            out += &ellipse(
+                256.0 - width * 0.7,
+                256.0,
+                radius * 0.3,
+                radius * 0.3,
+                &skin,
+            );
+            out += &ellipse(
+                256.0 + width * 0.7,
+                256.0,
+                radius * 0.3,
+                radius * 0.3,
+                &skin,
+            );
         } else {
-            out += &ellipse(256.0 - width * 0.28, 256.0, width * 0.2, width * 0.3, &accent);
-            out += &ellipse(256.0 + width * 0.28, 256.0, width * 0.2, width * 0.3, &accent);
+            out += &ellipse(
+                256.0 - width * 0.28,
+                256.0,
+                width * 0.2,
+                width * 0.3,
+                &accent,
+            );
+            out += &ellipse(
+                256.0 + width * 0.28,
+                256.0,
+                width * 0.2,
+                width * 0.3,
+                &accent,
+            );
         }
         return svg(out);
     }
@@ -268,19 +443,84 @@ fn render_character(asset: &Asset, view: View) -> String {
     let left = 256.0 - torso / 2.0;
     let leg_gap = torso * 0.08;
     let leg_width = (torso - leg_gap) / 2.0;
-    out += &rect(left, body_top + torso_height - 4.0, leg_width, leg_height - 14.0, leg_width * corner, &secondary);
-    out += &rect(left + leg_width + leg_gap, body_top + torso_height - 4.0, leg_width, leg_height - 14.0, leg_width * corner, &secondary);
+    out += &rect(
+        left,
+        body_top + torso_height - 4.0,
+        leg_width,
+        leg_height - 14.0,
+        leg_width * corner,
+        &secondary,
+    );
+    out += &rect(
+        left + leg_width + leg_gap,
+        body_top + torso_height - 4.0,
+        leg_width,
+        leg_height - 14.0,
+        leg_width * corner,
+        &secondary,
+    );
     out += &rect(left - 4.0, 486.0, leg_width + 8.0, 20.0, 8.0, &accent);
-    out += &rect(left + leg_width + leg_gap - 4.0, 486.0, leg_width + 8.0, 20.0, 8.0, &accent);
+    out += &rect(
+        left + leg_width + leg_gap - 4.0,
+        486.0,
+        leg_width + 8.0,
+        20.0,
+        8.0,
+        &accent,
+    );
     if view != View::Side {
-        out += &rect(left - limb, body_top + 6.0, limb, torso_height * 0.92, limb * 0.5, &primary);
-        out += &ellipse(left - limb / 2.0, body_top + torso_height * 0.98, limb * 0.5, limb * 0.5, &skin);
+        out += &rect(
+            left - limb,
+            body_top + 6.0,
+            limb,
+            torso_height * 0.92,
+            limb * 0.5,
+            &primary,
+        );
+        out += &ellipse(
+            left - limb / 2.0,
+            body_top + torso_height * 0.98,
+            limb * 0.5,
+            limb * 0.5,
+            &skin,
+        );
     }
-    out += &rect(left, body_top, torso, torso_height, torso * corner * 0.4, &primary);
-    out += &rect(left, body_top + torso_height * 0.82, torso, torso_height * 0.1, 3.0, &accent);
-    let arm_x = if view == View::Side { 256.0 - limb / 2.0 } else { left + torso };
-    out += &rect(arm_x, body_top + 6.0, limb, torso_height * 0.92, limb * 0.5, &primary);
-    out += &ellipse(arm_x + limb / 2.0, body_top + torso_height * 0.98, limb * 0.5, limb * 0.5, &skin);
+    out += &rect(
+        left,
+        body_top,
+        torso,
+        torso_height,
+        torso * corner * 0.4,
+        &primary,
+    );
+    out += &rect(
+        left,
+        body_top + torso_height * 0.82,
+        torso,
+        torso_height * 0.1,
+        3.0,
+        &accent,
+    );
+    let arm_x = if view == View::Side {
+        256.0 - limb / 2.0
+    } else {
+        left + torso
+    };
+    out += &rect(
+        arm_x,
+        body_top + 6.0,
+        limb,
+        torso_height * 0.92,
+        limb * 0.5,
+        &primary,
+    );
+    out += &ellipse(
+        arm_x + limb / 2.0,
+        body_top + torso_height * 0.98,
+        limb * 0.5,
+        limb * 0.5,
+        &skin,
+    );
 
     let head_y = 6.0 + radius;
     out += &ellipse(256.0, head_y, radius * 0.92, radius, &skin);
@@ -299,18 +539,38 @@ fn render_character(asset: &Asset, view: View) -> String {
         );
         let shift = radius * facing;
         let eye = (radius * 0.09).max(2.0);
-        out += &ellipse(256.0 + shift + radius * 0.3, head_y + radius * 0.1, eye, eye * 1.4, "#1f1b1b");
+        out += &ellipse(
+            256.0 + shift + radius * 0.3,
+            head_y + radius * 0.1,
+            eye,
+            eye * 1.4,
+            "#1f1b1b",
+        );
         if view != View::Side {
-            out += &ellipse(256.0 + shift - radius * 0.3, head_y + radius * 0.1, eye, eye * 1.4, "#1f1b1b");
+            out += &ellipse(
+                256.0 + shift - radius * 0.3,
+                head_y + radius * 0.1,
+                eye,
+                eye * 1.4,
+                "#1f1b1b",
+            );
         }
     }
     svg(out)
 }
 
 fn render_item(asset: &Asset, view: View) -> String {
-    let (primary, secondary, accent) = (color(asset, 0, "#8a5a2b"), color(asset, 1, "#5c3b1a"), color(asset, 2, "#d9a441"));
+    let (primary, secondary, accent) = (
+        color(asset, 0, "#8a5a2b"),
+        color(asset, 1, "#5c3b1a"),
+        color(asset, 2, "#d9a441"),
+    );
     let profile = asset.item.clone().unwrap_or_default();
-    let (width, height, depth) = (profile.dimensions.width.max(0.01), profile.dimensions.height.max(0.01), profile.dimensions.depth.max(0.01));
+    let (width, height, depth) = (
+        profile.dimensions.width.max(0.01),
+        profile.dimensions.height.max(0.01),
+        profile.dimensions.depth.max(0.01),
+    );
     // The item box is centred in the square and scaled so its longer side fills it.
     let scale = 504.0 / width.max(height);
     let (w, h) = match view {
@@ -332,15 +592,40 @@ fn render_item(asset: &Asset, view: View) -> String {
             out += &rect(x, y, band, h, 3.0, &secondary);
             out += &rect(x + w - band, y, band, h, 3.0, &secondary);
             if !flat {
-                out += &format!("<path d=\"M{:.1} {:.1} L{:.1} {:.1}\" stroke=\"{secondary}\" stroke-width=\"{:.1}\"/>", x + band, y + band, x + w - band, y + h - band, band * 0.8);
+                out += &format!(
+                    "<path d=\"M{:.1} {:.1} L{:.1} {:.1}\" stroke=\"{secondary}\" stroke-width=\"{:.1}\"/>",
+                    x + band,
+                    y + band,
+                    x + w - band,
+                    y + h - band,
+                    band * 0.8
+                );
             }
             out += &ellipse(256.0, 256.0, band * 0.5, band * 0.5, &accent);
         }
         "sword" | "staff" if !flat => {
             let grip = h * 0.16;
-            out += &rect(256.0 - w * 0.22, y, w * 0.44, h - grip, w * 0.2, if profile.category == "sword" { &secondary } else { &primary });
+            out += &rect(
+                256.0 - w * 0.22,
+                y,
+                w * 0.44,
+                h - grip,
+                w * 0.2,
+                if profile.category == "sword" {
+                    &secondary
+                } else {
+                    &primary
+                },
+            );
             out += &rect(x, y + h - grip - h * 0.03, w, h * 0.03, 3.0, &accent);
-            out += &rect(256.0 - w * 0.16, y + h - grip, w * 0.32, grip, w * 0.14, &primary);
+            out += &rect(
+                256.0 - w * 0.16,
+                y + h - grip,
+                w * 0.32,
+                grip,
+                w * 0.14,
+                &primary,
+            );
             if profile.category == "staff" {
                 out += &ellipse(256.0, y + w * 0.5, w * 0.5, w * 0.5, &accent);
             }
@@ -348,7 +633,14 @@ fn render_item(asset: &Asset, view: View) -> String {
         "bottle" if !flat => {
             out += &rect(256.0 - w * 0.2, y, w * 0.4, h * 0.3, w * 0.1, &secondary);
             out += &rect(x, y + h * 0.26, w, h * 0.74, w * 0.3, &primary);
-            out += &rect(x + w * 0.12, y + h * 0.55, w * 0.76, h * 0.4, w * 0.24, &accent);
+            out += &rect(
+                x + w * 0.12,
+                y + h * 0.55,
+                w * 0.76,
+                h * 0.4,
+                w * 0.24,
+                &accent,
+            );
         }
         "shield" if !flat => {
             out += &format!(
@@ -365,7 +657,14 @@ fn render_item(asset: &Asset, view: View) -> String {
         }
         "lamp" if !flat => {
             out += &rect(256.0 - w * 0.12, y, w * 0.24, h * 0.14, 4.0, &secondary);
-            out += &rect(x + w * 0.1, y + h * 0.14, w * 0.8, h * 0.66, w * 0.2, &accent);
+            out += &rect(
+                x + w * 0.1,
+                y + h * 0.14,
+                w * 0.8,
+                h * 0.66,
+                w * 0.2,
+                &accent,
+            );
             out += &rect(x, y + h * 0.8, w, h * 0.2, 6.0, &primary);
         }
         _ => {
@@ -383,7 +682,10 @@ pub fn render(asset: &Asset, view: View) -> String {
     match asset.asset_type {
         AssetType::Character => render_character(asset, view),
         _ if asset.item.is_some() => render_item(asset, view),
-        _ => svg(rect(56.0, 56.0, 400.0, 400.0, 48.0, &color(asset, 0, "#5f7f6f")) + &ellipse(256.0, 256.0, 90.0, 90.0, &color(asset, 2, "#d9a441"))),
+        _ => svg(
+            rect(56.0, 56.0, 400.0, 400.0, 48.0, &color(asset, 0, "#5f7f6f"))
+                + &ellipse(256.0, 256.0, 90.0, 90.0, &color(asset, 2, "#d9a441")),
+        ),
     }
 }
 

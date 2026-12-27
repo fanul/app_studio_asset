@@ -47,14 +47,23 @@ pub struct AuditEntry {
 
 /// A single write. `Store::commit` applies a list of these in one transaction, so a
 /// use case either lands completely (asset, snapshot and audit row together) or not at all.
+// A change list lives for exactly one commit, so the size gap between variants costs
+// nothing worth a Box on every manifest write.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 pub enum Change {
     PutAsset(Asset),
-    SetAssetDeleted { id: String, deleted_at: Option<String> },
+    SetAssetDeleted {
+        id: String,
+        deleted_at: Option<String>,
+    },
     PutSnapshot(Snapshot),
     PutCandidate(Candidate),
     PutStage(Stage),
-    SetStageDeleted { id: String, deleted_at: Option<String> },
+    SetStageDeleted {
+        id: String,
+        deleted_at: Option<String>,
+    },
     Audit(AuditEntry),
 }
 
@@ -64,7 +73,10 @@ pub trait Store: Send + Sync + 'static {
     /// Newest first.
     fn snapshots(&self, asset_id: &str) -> impl Future<Output = PortResult<Vec<Snapshot>>> + Send;
     /// Newest first; all candidates when `asset_id` is `None`.
-    fn candidates(&self, asset_id: Option<&str>) -> impl Future<Output = PortResult<Vec<Candidate>>> + Send;
+    fn candidates(
+        &self,
+        asset_id: Option<&str>,
+    ) -> impl Future<Output = PortResult<Vec<Candidate>>> + Send;
     fn candidate(&self, id: &str) -> impl Future<Output = PortResult<Option<Candidate>>> + Send;
     fn stages(&self) -> impl Future<Output = PortResult<Vec<StoredStage>>> + Send;
     fn stage(&self, id: &str) -> impl Future<Output = PortResult<Option<StoredStage>>> + Send;
@@ -84,12 +96,23 @@ pub struct PackageInfo {
 
 /// Media and package storage. Media is content-addressed and write-once.
 pub trait Files: Send + Sync + 'static {
-    fn put_media(&self, file_name: &str, bytes: &[u8]) -> impl Future<Output = PortResult<()>> + Send;
+    fn put_media(
+        &self,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> impl Future<Output = PortResult<()>> + Send;
     fn media(&self, file_name: &str) -> impl Future<Output = PortResult<Option<Vec<u8>>>> + Send;
     fn has_media(&self, file_name: &str) -> impl Future<Output = PortResult<bool>> + Send;
     /// Writes a package directory atomically and returns its path.
-    fn write_package(&self, dir_name: &str, files: &BTreeMap<String, Vec<u8>>) -> impl Future<Output = PortResult<String>> + Send;
+    fn write_package(
+        &self,
+        dir_name: &str,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> impl Future<Output = PortResult<String>> + Send;
     /// Reads a package without ever modifying it.
-    fn read_package(&self, name: &str) -> impl Future<Output = PortResult<BTreeMap<String, Vec<u8>>>> + Send;
+    fn read_package(
+        &self,
+        name: &str,
+    ) -> impl Future<Output = PortResult<BTreeMap<String, Vec<u8>>>> + Send;
     fn packages(&self) -> impl Future<Output = PortResult<Vec<PackageInfo>>> + Send;
 }
