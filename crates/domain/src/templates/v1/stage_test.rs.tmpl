@@ -1,0 +1,61 @@
+use sha2::{Digest, Sha256};
+use {{crate_ident}} as package;
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[test]
+fn replay_is_deterministic() {
+    let first = package::simulate().expect("stage simulates");
+    let second = package::simulate().expect("stage simulates");
+    assert_eq!(first, second);
+    assert_eq!(first.frames.len() as u32, first.total_ticks + 1);
+}
+
+#[test]
+fn replay_reproduces_the_recorded_final_state() {
+    let stage = package::stage().unwrap();
+    let recorded = stage.final_state.clone().expect("export records the final state");
+    let simulation = package::simulate().unwrap();
+    assert_eq!(simulation.digest, recorded.digest);
+    assert_eq!(simulation.final_state(), recorded);
+}
+
+#[test]
+fn stepping_one_tick_at_a_time_matches_the_full_run() {
+    let stage = package::stage().unwrap();
+    let full = package::simulate().unwrap();
+    let mut simulator = package::stage::Simulator::new(&stage).unwrap();
+    assert_eq!(simulator.frame(), full.frames[0]);
+    for expected in &full.frames[1..] {
+        assert_eq!(&simulator.step(), expected);
+    }
+    assert!(simulator.finished());
+}
+
+#[test]
+fn every_actor_asset_is_bundled_with_its_media() {
+    let stage = package::stage().unwrap();
+    let assets = package::assets().unwrap();
+    let used = stage.actors.iter().map(|a| &a.asset_id).chain(stage.obstacles.iter().map(|o| &o.asset_id));
+    for asset_id in used {
+        let asset = assets.iter().find(|asset| &asset.id == asset_id).unwrap_or_else(|| panic!("asset {asset_id} is not bundled"));
+        for file in asset.media_files() {
+            let bytes = package::media(file).unwrap_or_else(|| panic!("{} is not embedded", file.name));
+            assert_eq!(sha256_hex(bytes), file.sha256);
+        }
+    }
+}
+
+#[test]
+fn checksums_match_every_file() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let listing = std::fs::read_to_string(root.join("checksums.sha256")).expect("checksums.sha256 exists");
+    assert!(!listing.is_empty());
+    for line in listing.lines() {
+        let (expected, path) = line.split_once("  ").expect("line is `<sha256>  <path>`");
+        let bytes = std::fs::read(root.join(path)).unwrap_or_else(|_| panic!("{path} is missing"));
+        assert_eq!(sha256_hex(&bytes), expected, "{path} changed after export");
+    }
+}

@@ -1,0 +1,56 @@
+//! {{name}} ({{type}}), exported by Asset Studio.
+//!
+//! Export template v{{template_version}}, manifest schema v{{schema_version}}.
+//! Standalone: the manifest and every media file are embedded at compile time, so this
+//! crate needs no database, server, absolute path or Asset Studio runtime.
+
+pub mod asset;
+
+pub use asset::{Anchor, Asset, Attachment, Dependency, MediaFile, ReferenceImage, Slot, Variant, View};
+
+pub const ASSET_ID: &str = {{id_literal}};
+pub const ASSET_VERSION: u32 = {{version}};
+pub const TEMPLATE_VERSION: u32 = {{template_version}};
+pub const MANIFEST_JSON: &str = include_str!("../asset/manifest.json");
+
+/// Embedded media as `(path relative to asset/, bytes)`.
+pub const MEDIA: &[(&str, &[u8])] = &[
+{{media_entries}}];
+
+/// Loads the typed manifest.
+pub fn manifest() -> Result<Asset, serde_json::Error> {
+    serde_json::from_str(MANIFEST_JSON)
+}
+
+/// Bytes of a manifest media entry, wherever it is used (thumbnail, reference or file).
+pub fn media(file: &MediaFile) -> Option<&'static [u8]> {
+    let name = file.file_name();
+    MEDIA.iter().find(|(path, _)| path.rsplit('/').next() == Some(name.as_str())).map(|(_, bytes)| *bytes)
+}
+
+pub fn variants() -> Result<Vec<Variant>, serde_json::Error> {
+    Ok(manifest()?.variants)
+}
+
+/// The asset with one variant's overrides applied.
+pub fn variant(id: &str) -> Result<Option<Asset>, serde_json::Error> {
+    Ok(manifest()?.resolve_variant(id))
+}
+
+pub fn references() -> Result<Vec<ReferenceImage>, serde_json::Error> {
+    Ok(manifest()?.reference_images)
+}
+
+pub fn dependencies() -> Result<Vec<Dependency>, serde_json::Error> {
+    Ok(manifest()?.dependencies)
+}
+
+/// Character slots (hands, outfit, accessory). Empty for other asset types.
+pub fn slots() -> Result<Vec<Slot>, serde_json::Error> {
+    Ok(manifest()?.slots().into_iter().cloned().collect())
+}
+
+/// Item anchors (grips, attachment points). Empty for other asset types.
+pub fn anchors() -> Result<Vec<Anchor>, serde_json::Error> {
+    Ok(manifest()?.anchors().into_iter().cloned().collect())
+}

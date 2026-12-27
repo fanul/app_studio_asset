@@ -1,0 +1,50 @@
+# {{name}}
+
+{{type}} asset exported by Asset Studio as a standalone Cargo crate.
+
+| | |
+|---|---|
+| Asset ID | `{{id}}` |
+| Version | {{version}} |
+| Manifest schema | {{schema_version}} |
+| Export template | {{template_version}} |
+| Manifest checksum (SHA-256) | `{{checksum}}` |
+
+## Use it
+
+```toml
+[dependencies]
+{{crate_name}} = { path = "path/to/{{slug}}" }
+```
+
+```rust
+let asset = {{crate_ident}}::manifest()?;
+println!("{} v{} ({} variants)", asset.name, asset.version, asset.variants.len());
+if let Some(front) = asset.reference({{crate_ident}}::View::Front) {
+    let bytes = {{crate_ident}}::media(&front.file).expect("embedded");
+    println!("front view: {} bytes", bytes.len());
+}
+```
+
+The manifest and all media are embedded at compile time. Nothing here reads a
+database, calls a server or depends on an absolute path.
+
+## Contents
+
+- `asset/manifest.json`: the full manifest (identity, tags, locks, variants, relations).
+- `asset/media`, `asset/thumbnail`, `asset/references`: media, named by SHA-256.
+- `src/asset.rs`: the typed manifest model. `src/lib.rs`: loaders.
+- `checksums.sha256`: SHA-256 of every file. `cargo test` verifies them.
+
+## Dependencies on other assets
+
+{{dependencies}}
+
+## Check
+
+```bash
+cargo check && cargo test
+```
+
+Import this directory back into Asset Studio to restore the asset with the same ID,
+relations, variants, locks and version.

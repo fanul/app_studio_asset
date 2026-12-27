@@ -1,0 +1,46 @@
+# {{name}}
+
+Stage exported by Asset Studio as a standalone Cargo crate: the stage manifest, the
+assets it uses, and the deterministic playback library that replays it.
+
+| | |
+|---|---|
+| Stage ID | `{{id}}` |
+| Version | {{version}} |
+| Tick rate | {{tick_rate}} ticks/s |
+| Seed | {{seed}} |
+| Length | {{total_ticks}} ticks |
+| Replay digest | `{{digest}}` |
+| Export template | {{template_version}} |
+
+## Run it
+
+```bash
+cargo run      # replay and print the final state
+cargo test     # deterministic replay test and checksums
+```
+
+## Use it
+
+```toml
+[dependencies]
+{{crate_name}} = { path = "path/to/{{slug}}" }
+```
+
+```rust
+let stage = {{crate_ident}}::stage()?;
+let mut playback = {{crate_ident}}::stage::Simulator::new(&stage)?;
+while !playback.finished() {
+    let frame = playback.step(); // exactly one tick, independent of your frame rate
+    for actor in &frame.actors {
+        // draw actor.actor_id at (actor.x, actor.y) with actor.animation
+    }
+}
+```
+
+Playback is a fixed-tick simulation with no clock and no randomness outside `seed`.
+The same manifest always produces the same frames and the digest above.
+
+## Assets on this stage
+
+{{assets}}

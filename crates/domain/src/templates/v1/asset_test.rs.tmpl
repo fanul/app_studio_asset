@@ -1,0 +1,50 @@
+use sha2::{Digest, Sha256};
+use {{crate_ident}} as package;
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[test]
+fn manifest_loads_with_stable_identity() {
+    let manifest = package::manifest().expect("embedded manifest parses");
+    assert_eq!(manifest.id, package::ASSET_ID);
+    assert_eq!(manifest.version, package::ASSET_VERSION);
+    assert!(manifest.schema_version <= package::asset::SCHEMA_VERSION);
+    assert!(!manifest.name.is_empty());
+}
+
+#[test]
+fn every_media_file_is_embedded_and_intact() {
+    let manifest = package::manifest().unwrap();
+    for file in manifest.media_files() {
+        let bytes = package::media(file).unwrap_or_else(|| panic!("{} is not embedded", file.name));
+        assert_eq!(sha256_hex(bytes), file.sha256, "{} is corrupt", file.name);
+    }
+}
+
+#[test]
+fn typed_accessors_agree_with_the_manifest() {
+    let manifest = package::manifest().unwrap();
+    assert_eq!(package::variants().unwrap(), manifest.variants);
+    assert_eq!(package::references().unwrap(), manifest.reference_images);
+    assert_eq!(package::dependencies().unwrap(), manifest.dependencies);
+    assert_eq!(package::slots().unwrap().len(), manifest.slots().len());
+    assert_eq!(package::anchors().unwrap().len(), manifest.anchors().len());
+    for variant in &manifest.variants {
+        let resolved = package::variant(&variant.id).unwrap().expect("variant resolves");
+        assert_eq!(resolved.id, manifest.id);
+    }
+}
+
+#[test]
+fn checksums_match_every_file() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let listing = std::fs::read_to_string(root.join("checksums.sha256")).expect("checksums.sha256 exists");
+    assert!(!listing.is_empty());
+    for line in listing.lines() {
+        let (expected, path) = line.split_once("  ").expect("line is `<sha256>  <path>`");
+        let bytes = std::fs::read(root.join(path)).unwrap_or_else(|_| panic!("{path} is missing"));
+        assert_eq!(sha256_hex(&bytes), expected, "{path} changed after export");
+    }
+}

@@ -1,0 +1,17 @@
+//! Runnable demo: replays the stage and prints where every actor ends up.
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let stage = {{crate_ident}}::stage()?;
+    let simulation = {{crate_ident}}::simulate()?;
+    println!("{} v{}: {} ticks at {} ticks/s", stage.name, stage.version, simulation.total_ticks, simulation.tick_rate);
+    println!("digest {}", simulation.digest);
+    for warning in &simulation.warnings {
+        println!("warning {:?}: actor {} action {} {}", warning.code, warning.actor_id, warning.action_id, warning.subject);
+    }
+    if let Some(frame) = simulation.frames.last() {
+        for actor in &frame.actors {
+            println!("{:<24} x={:<10} y={:<10} rotation={:<8} {}", actor.actor_id, actor.x, actor.y, actor.rotation, actor.animation);
+        }
+    }
+    Ok(())
+}

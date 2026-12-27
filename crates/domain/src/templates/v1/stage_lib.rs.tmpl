@@ -1,0 +1,56 @@
+//! Stage "{{name}}", exported by Asset Studio.
+//!
+//! Export template v{{template_version}}. Standalone: the stage manifest, every asset it
+//! uses and the deterministic playback library (`stage`) are part of this crate.
+
+pub mod asset;
+pub mod stage;
+
+use std::collections::BTreeMap;
+
+pub const STAGE_ID: &str = {{id_literal}};
+pub const STAGE_VERSION: u32 = {{version}};
+pub const TEMPLATE_VERSION: u32 = {{template_version}};
+pub const STAGE_JSON: &str = include_str!("../stage/manifest.json");
+
+/// Manifests of the assets this stage uses.
+pub const ASSET_JSON: &[&str] = &[
+{{asset_entries}}];
+
+/// Embedded media as `(path relative to assets/, bytes)`.
+pub const MEDIA: &[(&str, &[u8])] = &[
+{{media_entries}}];
+
+/// Loads the typed stage manifest.
+pub fn stage() -> Result<stage::Stage, serde_json::Error> {
+    serde_json::from_str(STAGE_JSON)
+}
+
+/// Loads the typed manifests of every asset on the stage.
+pub fn assets() -> Result<Vec<asset::Asset>, serde_json::Error> {
+    ASSET_JSON.iter().map(|json| serde_json::from_str(json)).collect()
+}
+
+/// Bytes of an asset's media file.
+pub fn media(file: &asset::MediaFile) -> Option<&'static [u8]> {
+    let name = file.file_name();
+    MEDIA.iter().find(|(path, _)| path.rsplit('/').next() == Some(name.as_str())).map(|(_, bytes)| *bytes)
+}
+
+/// Clips each actor can play, taken from its asset (or the variant it uses).
+pub fn capabilities(stage: &stage::Stage, assets: &[asset::Asset]) -> BTreeMap<String, Vec<String>> {
+    let mut capabilities = BTreeMap::new();
+    for actor in &stage.actors {
+        let Some(asset) = assets.iter().find(|asset| asset.id == actor.asset_id) else { continue };
+        let variant = actor.variant_id.as_deref().and_then(|id| asset.resolve_variant(id));
+        capabilities.insert(actor.id.clone(), variant.as_ref().unwrap_or(asset).animation_capabilities());
+    }
+    capabilities
+}
+
+/// Replays the stage from tick 0 to its last tick.
+pub fn simulate() -> Result<stage::Simulation, Box<dyn std::error::Error>> {
+    let manifest = stage()?;
+    let capabilities = capabilities(&manifest, &assets()?);
+    Ok(stage::simulate(&manifest, &capabilities)?)
+}
