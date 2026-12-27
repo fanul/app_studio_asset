@@ -21,7 +21,9 @@ export const state = {
   poseQuery: '',
   motionTab: 'pose', // 'pose' | 'motion'
   motionPlaying: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  compose: { text: '', result: '' },
+  compose: { text: '', result: '', missed: false },
+  recipe: { brief: '', type: 'character', prompt: '', answer: '', issues: [], error: '' },
+  folds: new Set(), // ids of the open collapsible sections
   // library
   assets: [],
   catalog: [], // every live asset, unfiltered: pickers, relations and the stage read this

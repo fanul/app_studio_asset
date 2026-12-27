@@ -743,3 +743,107 @@ async fn starter_characters_are_seeded_once_and_a_locked_outfit_survives_randomi
     studio.delete(&ctx(), &courier.asset.id).await.unwrap();
     assert_eq!(studio.seed_starters(&ctx()).await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn a_recipe_creates_a_draft_and_a_wrong_one_creates_nothing() {
+    use domain::manifest::{Look, Model, Piece, Source, Worn};
+    use domain::recipes::Recipe;
+
+    let dir = temp_dir("recipes");
+    let studio = open(&dir).await;
+    let worn = |part: &str| Worn {
+        part: part.to_string(),
+        colors: vec![],
+    };
+    let mut recipe = Recipe {
+        asset_type: "character".into(),
+        name: "Pesumo tentara".into(),
+        brief: "pesumo dengan baju tentara".into(),
+        author: "test-model".into(),
+        look: Some(Look {
+            build: 46,
+            hair: Some(worn("hair-topknot")),
+            wear: [
+                ("top", "field-shirt"),
+                ("bottom", "cargo"),
+                ("hat", "kabuto"),
+            ]
+            .into_iter()
+            .map(|(slot, part)| (slot.to_string(), worn(part)))
+            .collect(),
+            ..Look::default()
+        }),
+        ..Recipe::default()
+    };
+
+    // The helmet is not in the catalogue: nothing is stored, and the issue names the field.
+    let Err(AppError::Validation(issues)) = studio.create_from_recipe(&ctx(), recipe.clone()).await
+    else {
+        panic!("a recipe with an unknown part must be rejected");
+    };
+    assert_eq!(
+        (issues[0].code, issues[0].field.as_str()),
+        ("look_part_unknown", "look.wear.hat")
+    );
+    assert!(
+        studio
+            .list(&Filter::default(), false)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    recipe.look.as_mut().unwrap().wear.remove("hat");
+    let saved = studio
+        .create_from_recipe(&ctx(), recipe.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        (saved.asset.source, saved.asset.version),
+        (Source::Imported, 0)
+    );
+    assert_eq!(
+        saved.asset.prompt_history[0].prompt,
+        "pesumo dengan baju tentara"
+    );
+    assert!(
+        saved
+            .issues
+            .iter()
+            .all(|issue| !issue.code.starts_with("look_"))
+    );
+    // Asked again, the same name gets its own slug, and the asset reads back as its recipe.
+    let again = studio.create_from_recipe(&ctx(), recipe).await.unwrap();
+    assert_ne!(again.asset.slug, saved.asset.slug);
+    let back = studio.recipe_of(&saved.asset.id).await.unwrap();
+    assert_eq!(back.look.unwrap().build, 46);
+
+    // An object is a model; its size, pivot and grip follow from the shape.
+    let boat = Recipe {
+        asset_type: "item".into(),
+        name: "Perahu".into(),
+        model: Some(Model {
+            palette: vec!["#8C4A2B".into()],
+            pieces: vec![Piece {
+                shape: "box".into(),
+                size: [2.0, 0.4, 0.6],
+                at: [0.0, 0.2, 0.0],
+                ..Piece::default()
+            }],
+        }),
+        ..Recipe::default()
+    };
+    let boat = studio.create_from_recipe(&ctx(), boat).await.unwrap();
+    assert_eq!(boat.asset.item.as_ref().unwrap().dimensions.width, 1.7);
+    assert!(
+        !codes(&boat.issues, Severity::Error)
+            .iter()
+            .any(|code| code.starts_with("item_") || code.starts_with("model_"))
+    );
+    assert!(
+        application::recipes::prompt("perahu nelayan", "item")
+            .unwrap()
+            .contains("perahu nelayan")
+    );
+    assert!(application::recipes::prompt("x", "spaceship").is_err());
+}

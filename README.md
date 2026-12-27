@@ -19,7 +19,8 @@ characters of the part catalogue.
 ## The figure editor
 
 A character is built on a 3D stage from catalogue parts: pick clothes, a pose, a
-motion and a face from tiles, type a few words ("kurir kehujanan, panik") to dress it
+motion, a face (expression, eye, nose and mouth shape, marks) and a body weight from
+tiles, type a few words ("kurir kehujanan, panik") to dress it
 in one step, or shuffle. The Display menu switches between the 3D figure, a flat
 paper cut-out, both side by side, and the 2D reference board, and sets stage colour,
 material, outline and picture quality. Saving renders the six reference views from
@@ -68,6 +69,20 @@ A modular monolith in four crates. Dependencies point one way:
 `crates/domain/src/manifest.rs` and `crates/domain/src/stage.rs` are shipped verbatim
 inside exported crates as `src/asset.rs` and `src/stage.rs`. They must stay
 self-contained: `serde`, `serde_json` and `std` only.
+
+## Assets that are not characters
+
+A bag, a boat or a flower is an asset with a `model`: a short palette and a list of
+primitive pieces. The Shape tab edits it piece by piece; the 3D stage, the Stage
+mode sprites and the reference views are all drawn from it. An item attached to a
+character's hand, back or head is drawn on the figure. The catalogue seeds twelve
+such props as templates.
+
+## Language models
+
+When "Make from words" does not know a word, any language model can write the
+asset as a recipe from a prompt the studio hands out; the studio validates the
+answer and reports what to fix. See [docs/llm-recipes.md](docs/llm-recipes.md).
 
 ## Import
 

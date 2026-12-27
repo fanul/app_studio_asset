@@ -9,6 +9,32 @@ const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
 const HEAD = { y: 0.36, r: 0.4, scale: [1, 0.94, 0.95] };
 const DIM = { hip: 0.6, shoulderX: 0.27, shoulderY: 0.5, upper: 0.25, fore: 0.23, arm: 0.07, hipX: 0.115, thigh: 0.27, shin: 0.27, leg: 0.092, ankle: 0.06 };
+// The measures above and the torso widths below describe the figure being built right
+// now: `shapeBody` sets them from the look's build before any part is made. Building is
+// synchronous, so two figures never share them half-way.
+let TORSO_X = 1.12;
+let TORSO_Z = 0.8;
+let BELLY = 0;
+
+/** Sets the body measures for a build from -50 (very thin) to 50 (very heavy). */
+function shapeBody(build) {
+  const t = Math.max(-50, Math.min(50, Number(build) || 0)) / 50;
+  const heavy = Math.max(0, t);
+  const thin = Math.min(0, t);
+  TORSO_X = 1.12 * (1 + 0.3 * heavy + 0.1 * thin);
+  TORSO_Z = 0.8 * (1 + 0.62 * heavy + 0.16 * thin);
+  BELLY = 0.24 * heavy;
+  DIM.arm = 0.07 * (1 + 0.42 * heavy + 0.14 * thin);
+  DIM.leg = 0.092 * (1 + 0.5 * heavy + 0.14 * thin);
+  DIM.shoulderX = 0.27 * (1 + 0.26 * heavy + 0.06 * thin);
+  DIM.hipX = 0.115 * (1 + 0.42 * heavy);
+  HEAD.scale = [1 + 0.07 * heavy + 0.03 * thin, 0.94, 0.95 + 0.03 * heavy];
+  // A wide body needs the arms and legs held further out, or they sink into it.
+  return { minRaise: 8 + 26 * heavy, minSpread: 2 + 7 * heavy };
+}
+/** How much wider and deeper than average the torso is. */
+const wide = () => TORSO_X / 1.12;
+const deep = () => TORSO_Z / 0.8;
 const INK = '#2A211C';
 const GHOST = '#E7E0D2';
 
@@ -88,15 +114,15 @@ function inHead(g) {
 
 // Torso profile as [height above the hips, radius]; the lathe is then widened in x.
 const TORSO = [[-0.1, 0.15], [-0.05, 0.215], [0.03, 0.235], [0.22, 0.235], [0.4, 0.232], [0.5, 0.205], [0.565, 0.14], [0.6, 0.08]];
-const TORSO_X = 1.12;
-const TORSO_Z = 0.8;
 
 function torsoR(y) {
-  if (y <= TORSO[0][0]) return TORSO[0][1];
+  // A heavy build carries a belly: the profile swells around the waist.
+  const belly = 1 + BELLY * Math.exp(-(((y - 0.14) / 0.2) ** 2));
+  if (y <= TORSO[0][0]) return TORSO[0][1] * belly;
   for (let i = 1; i < TORSO.length; i += 1) {
     const [y0, r0] = TORSO[i - 1];
     const [y1, r1] = TORSO[i];
-    if (y <= y1) return r0 + ((r1 - r0) * (y - y0)) / (y1 - y0);
+    if (y <= y1) return (r0 + ((r1 - r0) * (y - y0)) / (y1 - y0)) * belly;
   }
   return TORSO.at(-1)[1];
 }
@@ -114,7 +140,7 @@ function frontZ(y, x = 0, off = 0) {
  * `flare` keeps the width below the waist and widens it (coats), `closed` seals the bottom.
  */
 function torsoShell(off, yMin, yMax, { gap = 0, arc = null, flare = null, closed = false, collar = true } = {}) {
-  const radius = (y) => (flare !== null && y < 0.03 ? 0.235 + (0.03 - y) * flare : torsoR(y)) + off;
+  const radius = (y) => (flare !== null && y < 0.03 ? Math.max(torsoR(y), 0.235 + (0.03 - y) * flare) : torsoR(y)) + off;
   const points = [];
   if (closed) points.push(new THREE.Vector2(0.001, yMin - 0.012));
   else points.push(new THREE.Vector2(Math.max(0.02, radius(yMin) - 0.018), yMin + 0.004));
@@ -274,8 +300,10 @@ function createRig() {
     const sole = group(foot, [0, -DIM.ankle, 0.04]);
     rig.legs[key] = { thigh, shin, foot, sole, side };
   }
-  // Whatever the hand holds stays upright: this group is counter-rotated every frame.
+  // Whatever a hand holds stays upright: these groups are counter-rotated every frame.
   rig.grip = group(rig.arms.R.hand);
+  rig.gripL = group(rig.arms.L.hand);
+  rig.limits = { minRaise: 8, minSpread: 2 };
   return rig;
 }
 
@@ -343,11 +371,13 @@ export function movePose(pose, motion, t) {
 function applyPose(rig, pose) {
   for (const key of ['L', 'R']) {
     const arm = rig.arms[key];
-    const [raise, swing, twist, bend] = pose[`arm${key}`];
+    const [raised, swing, twist, bend] = pose[`arm${key}`];
+    const raise = Math.max(raised, rig.limits.minRaise);
     arm.upper.rotation.set(-swing * DEG, twist * arm.side * DEG, raise * arm.side * DEG);
     arm.fore.rotation.x = -bend * DEG;
     const leg = rig.legs[key];
-    const [stride, spread, knee] = pose[`leg${key}`];
+    const [stride, spreading, knee] = pose[`leg${key}`];
+    const spread = Math.max(spreading, rig.limits.minSpread);
     leg.thigh.rotation.set(-stride * DEG, 0, spread * leg.side * DEG);
     leg.shin.rotation.x = knee * DEG;
     // Keep the foot roughly level so a lifted leg does not point its toes at the floor.
@@ -368,8 +398,9 @@ function applyPose(rig, pose) {
   // Counter-rotate the grip so a held thing keeps the body's own upright orientation. This
   // is worked out from the joint rotations alone, so it also holds for the flattened
   // paper figure, whose world matrix is not a pure rotation.
-  const arm = rig.arms.R;
-  rig.grip.quaternion.copy(rig.spine.quaternion).multiply(arm.upper.quaternion).multiply(arm.fore.quaternion).invert();
+  for (const [grip, arm] of [[rig.grip, rig.arms.R], [rig.gripL, rig.arms.L]]) {
+    grip.quaternion.copy(rig.spine.quaternion).multiply(arm.upper.quaternion).multiply(arm.fore.quaternion).invert();
+  }
   rig.root.updateWorldMatrix(true, true);
 }
 
@@ -425,33 +456,165 @@ function drawMouth(ctx, kind, x, y, u) {
   else { const [rx, ry] = { open: [3.4, 4.4], 'big-open': [5.6, 6.8], 'small-open': [2.4, 2.6] }[kind] || [3, 3]; ctx.beginPath(); ctx.ellipse(x, y + 1.5 * u, rx * u, ry * u, 0, 0, TAU); ctx.fill(); }
 }
 
-/** Draws an expression on a transparent canvas: the texture of the face patch. */
-function drawFace(ctx, width, height, id) {
-  const face = FACES[id] || FACES.neutral;
+// Shapes that belong to the person, whatever the expression: [width, height] factors.
+const EYE_SHAPES = { round: [1, 1], oval: [0.84, 1.22], almond: [1.36, 0.6], big: [1.38, 1.34], small: [0.7, 0.7], lashes: [1, 1] };
+const MOUTH_SHAPES = { medium: [1, 1], small: [0.66, 0.8], wide: [1.4, 1], full: [1.06, 1.05], tooth: [1, 1] };
+const LIP = '#A5463F';
+
+function drawMarksUnder(ctx, marks, { cx, eyeY, mouthY, u, hair }) {
+  const dot = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r * u, 0, TAU); ctx.fill(); };
+  if (marks.includes('blush')) {
+    ctx.fillStyle = 'rgb(232 128 112 / 0.6)';
+    for (const side of [-1, 1]) { ctx.beginPath(); ctx.ellipse(cx + side * 29 * u, eyeY + 9.5 * u, 5.6 * u, 3.3 * u, 0, 0, TAU); ctx.fill(); }
+  }
+  if (marks.includes('freckles')) {
+    ctx.fillStyle = 'rgb(140 82 44 / 0.6)';
+    for (const [x, y] of [[-30, 6], [-26, 9], [-22, 6.5], [-27, 12], [-19, 10], [30, 6], [26, 9], [22, 6.5], [27, 12], [19, 10], [-3, 6], [3, 6.5], [0, 9]]) dot(cx + x * u, eyeY + y * u, 0.85);
+  }
+  if (marks.includes('eyebags')) {
+    ctx.strokeStyle = 'rgb(96 62 66 / 0.5)';
+    ctx.lineWidth = 1.3 * u;
+    for (const side of [-1, 1]) { ctx.beginPath(); ctx.moveTo(cx + side * 16 * u, eyeY + 6.4 * u); ctx.quadraticCurveTo(cx + side * 20 * u, eyeY + 9.4 * u, cx + side * 24.5 * u, eyeY + 6.4 * u); ctx.stroke(); }
+  }
+  if (marks.includes('stubble')) {
+    ctx.fillStyle = 'rgb(52 44 40 / 0.4)';
+    for (let row = 0; row < 7; row += 1) {
+      const y = mouthY - 5 * u + row * 3.1 * u;
+      const half = 21 - row * 1.9;
+      for (let x = -half; x <= half; x += 2.6) dot(cx + (x + (row % 2) * 1.3) * u, y, 0.5);
+    }
+  }
+  if (marks.includes('beard')) {
+    ctx.fillStyle = hair;
+    ctx.beginPath();
+    ctx.moveTo(cx - 24 * u, mouthY - 9 * u);
+    ctx.bezierCurveTo(cx - 25 * u, mouthY + 14 * u, cx - 9 * u, mouthY + 22 * u, cx, mouthY + 22 * u);
+    ctx.bezierCurveTo(cx + 9 * u, mouthY + 22 * u, cx + 25 * u, mouthY + 14 * u, cx + 24 * u, mouthY - 9 * u);
+    ctx.bezierCurveTo(cx + 15 * u, mouthY - 1 * u, cx - 15 * u, mouthY - 1 * u, cx - 24 * u, mouthY - 9 * u);
+    ctx.fill();
+    // Leave the lips free: the beard is cut away around the mouth.
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath(); ctx.ellipse(cx, mouthY + 1.5 * u, 10.5 * u, 6.2 * u, 0, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawMarksOver(ctx, marks, { cx, eyeY, mouthY, u, hair }) {
+  if (marks.includes('moustache')) {
+    ctx.fillStyle = hair;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx, mouthY - 6.6 * u);
+      ctx.quadraticCurveTo(cx + side * 6 * u, mouthY - 9.2 * u, cx + side * 12.5 * u, mouthY - 3.4 * u);
+      ctx.quadraticCurveTo(cx + side * 6 * u, mouthY - 3.6 * u, cx, mouthY - 3.2 * u);
+      ctx.fill();
+    }
+  }
+  if (marks.includes('mole')) { ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(cx + 13.5 * u, mouthY - 4.6 * u, 1.25 * u, 0, TAU); ctx.fill(); }
+  if (marks.includes('dimples')) {
+    ctx.strokeStyle = 'rgb(110 66 48 / 0.7)';
+    ctx.lineWidth = 1.3 * u;
+    for (const side of [-1, 1]) { ctx.beginPath(); ctx.arc(cx + side * 10.5 * u, mouthY + 0.5 * u, 3.4 * u, side > 0 ? -0.7 : Math.PI - 0.7, side > 0 ? 0.7 : Math.PI + 0.7); ctx.stroke(); }
+  }
+  if (marks.includes('wrinkles')) {
+    ctx.strokeStyle = 'rgb(96 60 40 / 0.5)';
+    ctx.lineWidth = 1.15 * u;
+    for (const [dy, half] of [[-20.5, 9], [-24.5, 6.5]]) { ctx.beginPath(); ctx.moveTo(cx - half * u, eyeY + dy * u); ctx.quadraticCurveTo(cx, eyeY + (dy - 1.6) * u, cx + half * u, eyeY + dy * u); ctx.stroke(); }
+    for (const side of [-1, 1]) for (const tilt of [-1, 1]) { ctx.beginPath(); ctx.moveTo(cx + side * 27 * u, eyeY + tilt * 1.2 * u); ctx.lineTo(cx + side * 31 * u, eyeY + tilt * 3.4 * u); ctx.stroke(); }
+  }
+  if (marks.includes('scar')) {
+    ctx.strokeStyle = 'rgb(150 66 58 / 0.85)';
+    ctx.lineWidth = 1.5 * u;
+    ctx.beginPath(); ctx.moveTo(cx + 25 * u, eyeY - 10 * u); ctx.lineTo(cx + 29.5 * u, eyeY + 10.5 * u); ctx.stroke();
+    ctx.lineWidth = 1.05 * u;
+    for (const k of [0.25, 0.5, 0.75]) { const x = cx + (25 + 4.5 * k) * u; const y = eyeY + (-10 + 20.5 * k) * u; ctx.beginPath(); ctx.moveTo(x - 2.4 * u, y + 0.6 * u); ctx.lineTo(x + 2.4 * u, y - 0.6 * u); ctx.stroke(); }
+  }
+  if (marks.includes('bandage')) {
+    ctx.save();
+    ctx.translate(cx - 27 * u, eyeY + 11.5 * u);
+    ctx.rotate(-0.38);
+    ctx.fillStyle = '#EBD3A8';
+    ctx.strokeStyle = '#B89562';
+    ctx.lineWidth = 0.7 * u;
+    ctx.beginPath(); ctx.roundRect(-5.4 * u, -2.5 * u, 10.8 * u, 5 * u, 1.8 * u); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#F6E8CC';
+    ctx.fillRect(-1.9 * u, -2.1 * u, 3.8 * u, 4.2 * u);
+    ctx.restore();
+  }
+}
+
+/**
+ * Draws a face on a transparent canvas: the texture of the face patch. `expression`
+ * moves the features; `face` (eye and mouth shape, marks) says what they look like.
+ */
+function drawFace(ctx, width, height, expression, face = {}, hair = INK) {
+  const mood = FACES[expression] || FACES.neutral;
+  const marks = face.marks || [];
   const u = width / 100;
   const cx = width / 2;
   const eyeY = height * 0.47;
+  const mouthY = height * 0.72;
+  const at = { cx, eyeY, mouthY, u, hair };
   ctx.clearRect(0, 0, width, height);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  if (face.blush) {
+  if (mood.blush && !marks.includes('blush')) {
     ctx.fillStyle = 'rgb(232 144 122 / 0.55)';
     for (const side of [-1, 1]) { ctx.beginPath(); ctx.ellipse(cx + side * 29 * u, eyeY + 9.5 * u, 5.2 * u, 3 * u, 0, 0, TAU); ctx.fill(); }
   }
+  drawMarksUnder(ctx, marks, at);
+
+  const [eyeW, eyeH] = EYE_SHAPES[face.eyes] || EYE_SHAPES.round;
   ctx.fillStyle = INK;
   ctx.strokeStyle = INK;
   [-1, 1].forEach((side, index) => {
     const x = cx + side * 20 * u;
-    drawEye(ctx, Array.isArray(face.eyes) ? face.eyes[index] : face.eyes, x, eyeY, u);
+    ctx.save();
+    ctx.translate(x, eyeY);
+    ctx.scale(eyeW, eyeH);
+    drawEye(ctx, Array.isArray(mood.eyes) ? mood.eyes[index] : mood.eyes, 0, 0, u);
+    ctx.restore();
+    if (face.eyes === 'lashes') {
+      ctx.lineWidth = 1.2 * u;
+      for (const [dx, dy] of [[4.2, -3.6], [5.6, -1.6], [5.9, 0.6]]) { ctx.beginPath(); ctx.moveTo(x + side * 3.4 * u, eyeY + (dy + 1.6) * 0.5 * u); ctx.lineTo(x + side * (dx + 1.4) * u, eyeY + dy * u); ctx.stroke(); }
+    }
     // Brow: a positive angle lifts the inner end (worried), a negative one drops it (angry).
-    const [angle, raise] = Array.isArray(face.brow[0]) ? face.brow[index] : face.brow;
-    const y = eyeY - (10.5 + raise * 0.6) * u;
+    const [angle, raise] = Array.isArray(mood.brow[0]) ? mood.brow[index] : mood.brow;
+    const y = eyeY - (10.5 + raise * 0.6 + Math.max(0, eyeH - 1) * 4) * u;
     const dx = Math.cos(angle * DEG) * 5.6 * u;
     const dy = Math.sin(angle * DEG) * 5.6 * u;
-    ctx.beginPath(); ctx.moveTo(x - side * dx, y - dy); ctx.lineTo(x + side * dx, y + dy); ctx.lineWidth = 2.7 * u; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - side * dx, y - dy); ctx.lineTo(x + side * dx, y + dy);
+    ctx.lineWidth = (marks.includes('thick-brows') ? 4.4 : 2.7) * u;
+    ctx.stroke();
   });
-  drawMouth(ctx, face.mouth, cx, height * 0.72, u);
-  if (face.sweat) {
+
+  const [mouthW, mouthH] = MOUTH_SHAPES[face.mouth] || MOUTH_SHAPES.medium;
+  ctx.save();
+  ctx.translate(cx, mouthY);
+  ctx.scale(mouthW, mouthH);
+  if (face.mouth === 'full') {
+    // Full lips: the same mouth drawn once more, wider and in lip colour, underneath.
+    ctx.save();
+    ctx.strokeStyle = LIP;
+    ctx.fillStyle = LIP;
+    ctx.translate(0, 0.5 * u);
+    ctx.scale(1.08, 1.5);
+    drawMouth(ctx, mood.mouth, 0, 0, u * 1.25);
+    ctx.restore();
+  }
+  drawMouth(ctx, mood.mouth, 0, 0, u);
+  ctx.restore();
+  if (face.mouth === 'tooth' && !['frown', 'flat', 'skew', 'wavy'].includes(mood.mouth)) {
+    ctx.save();
+    ctx.fillStyle = '#fff';
+    ctx.lineWidth = 0.8 * u;
+    ctx.beginPath(); ctx.roundRect(cx - 2.6 * u, mouthY + 0.6 * u, 5.2 * u, 4.4 * u, 1.1 * u); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, mouthY + 0.9 * u); ctx.lineTo(cx, mouthY + 4.8 * u); ctx.stroke();
+    ctx.restore();
+  }
+  drawMarksOver(ctx, marks, at);
+  if (mood.sweat) {
     const x = cx + 34 * u;
     const y = eyeY - 13 * u;
     ctx.fillStyle = '#6FBDE6';
@@ -461,11 +624,11 @@ function drawFace(ctx, width, height, id) {
 
 const FACE_ARC = { around: 0.95, top: Math.PI / 2 - 0.78, bottom: Math.PI / 2 + 0.67 };
 
-function buildFace(kit, rig, expression) {
+function buildFace(kit, rig, look, hair) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 384;
-  drawFace(canvas.getContext('2d'), 512, 384, expression);
+  drawFace(canvas.getContext('2d'), 512, 384, look.expression, look.face || {}, hair);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -473,6 +636,17 @@ function buildFace(kit, rig, expression) {
   const face = new THREE.Mesh(headPatch(HEAD.r + 0.004, FACE_ARC), material);
   face.renderOrder = 1;
   rig.head.add(face);
+}
+
+/** The nose is the one face shape that is real geometry, so it shows from the side. */
+function buildNose(kit, rig, kind, skin) {
+  const flesh = kit.mat(shade(skin, -0.035));
+  const y = HEAD.y - 0.04;
+  const z = HEAD.r * HEAD.scale[2];
+  if (kind === 'round') kit.add(rig.head, ball(0.062, [1, 0.9, 0.9]), flesh, { p: [0, y, z + 0.012] });
+  else if (kind === 'pointed') kit.add(rig.head, ball(1, [0.04, 0.05, 0.09]), flesh, { p: [0, y + 0.01, z + 0.02], r: [0.3, 0, 0] });
+  else if (kind === 'wide') kit.add(rig.head, ball(1, [0.088, 0.046, 0.052]), flesh, { p: [0, y, z + 0.004] });
+  else if (kind !== 'none') kit.add(rig.head, ball(0.036), flesh, { p: [0, y, z + 0.006] });
 }
 
 /* ---------- body ---------- */
@@ -486,7 +660,7 @@ function buildBody(kit, rig, skin) {
   for (const arm of Object.values(rig.arms)) {
     kit.add(arm.upper, limb(DIM.arm, DIM.upper), flesh);
     kit.add(arm.fore, limb(DIM.arm - 0.004, DIM.fore), flesh);
-    kit.add(arm.hand, ball(0.085, [1, 1.05, 0.9]), flesh);
+    kit.add(arm.hand, ball(0.085 * Math.sqrt(DIM.arm / 0.07), [1, 1.05, 0.9]), flesh);
   }
   for (const leg of Object.values(rig.legs)) {
     kit.add(leg.thigh, limb(DIM.leg, DIM.thigh), flesh);
@@ -510,19 +684,19 @@ function buildTop(kit, rig, [main, accent = main], params) {
       kit.add(arm.upper, limb(DIM.arm + 0.016, params.sleeve === 'short' ? 0.13 : DIM.upper), plain);
       if (params.sleeve === 'long') {
         kit.add(arm.fore, limb(DIM.arm + 0.012, DIM.fore - 0.025), plain);
-        if (params.ribbed) kit.add(arm.fore, cyl(0.086, 0.086, 0.04), trim, { p: [0, -DIM.fore + 0.02, 0], hull: false });
+        if (params.ribbed) kit.add(arm.fore, cyl(DIM.arm + 0.016, DIM.arm + 0.016, 0.04), trim, { p: [0, -DIM.fore + 0.02, 0], hull: false });
       }
     }
   }
   if (params.collar === 'polo' || params.collar === 'shirt') {
     const points = [[0.098, 0.578], [0.15, 0.556], [0.157, 0.572], [0.108, 0.614]].map(([r, y]) => new THREE.Vector2(r, y));
     const collar = new THREE.LatheGeometry(points, 24, 0.36, TAU - 0.72);
-    collar.scale(1.06, 1, 0.9);
+    collar.scale(1.06 * wide(), 1, 0.9 * deep());
     kit.add(rig.spine, collar, kit.mat(params.collar === 'polo' ? accent : main, { side: THREE.DoubleSide }), { hull: false });
   } else {
     kit.add(rig.spine, torus(0.097, 0.02), trim, { p: [0, 0.592, 0], r: [Math.PI / 2, 0, 0], hull: false });
   }
-  if (params.collar === 'hood') kit.add(rig.spine, ball(0.17, [1.25, 0.72, 0.9]), kit.mat(main), { p: [0, 0.555, -0.165] });
+  if (params.collar === 'hood') kit.add(rig.spine, ball(0.17, [1.25, 0.72, 0.9]), kit.mat(main), { p: [0, 0.555, -0.165 * deep()] });
   const detail = kit.mat(params.collar === 'polo' ? accent : shade(accent, -0.04));
   for (let i = 0; i < (params.buttons || 0); i += 1) {
     const y = 0.5 - i * 0.125;
@@ -550,18 +724,18 @@ function buildOuter(kit, rig, [main, accent = main], params) {
     for (const arm of sides(rig, 'arms')) {
       kit.add(arm.upper, limb(DIM.arm + 0.03, DIM.upper), cloth);
       kit.add(arm.fore, limb(DIM.arm + 0.026, DIM.fore - 0.015), cloth);
-      if (params.ribbed) kit.add(arm.fore, cyl(0.1, 0.1, 0.04), trim, { p: [0, -DIM.fore + 0.025, 0], hull: false });
+      if (params.ribbed) kit.add(arm.fore, cyl(DIM.arm + 0.03, DIM.arm + 0.03, 0.04), trim, { p: [0, -DIM.fore + 0.025, 0], hull: false });
     }
   }
   if (params.collar === 'stand') {
     const points = [[0.104, 0.572], [0.128, 0.576], [0.122, 0.635], [0.106, 0.632]].map(([r, y]) => new THREE.Vector2(r, y));
     const collar = new THREE.LatheGeometry(points, 24, gap / 2, TAU - gap);
-    collar.scale(1.06, 1, 0.92);
+    collar.scale(1.06 * wide(), 1, 0.92 * deep());
     kit.add(rig.spine, collar, kit.mat(accent, { side: THREE.DoubleSide }), { hull: false });
   } else if (params.collar === 'lapel') {
     for (const side of [1, -1]) kit.add(rig.spine, rbox(0.075, 0.21, 0.014), trim, { p: [side * 0.092, 0.44, frontZ(0.44, 0.092, off) + 0.006], r: [0, side * 0.42, side * 0.3], hull: false });
   } else if (params.collar === 'hood') {
-    kit.add(rig.spine, ball(0.18, [1.25, 0.72, 0.9]), cloth, { p: [0, 0.56, -0.18] });
+    kit.add(rig.spine, ball(0.18, [1.25, 0.72, 0.9]), cloth, { p: [0, 0.56, -0.18 * deep()] });
   }
   if (params.reflective) for (const y of [0.15, 0.36]) kit.add(rig.spine, torsoShell(off + 0.004, y, y + 0.045, { collar: false }), kit.mat(accent, { gloss: true }), { hull: false });
   if (params.zip) kit.add(rig.spine, rbox(0.016, 0.578 - yMin - 0.04, 0.01), kit.mat(accent), { p: [0, (0.578 + yMin) / 2, frontZ(0.2, 0, off) + 0.002], hull: false });
@@ -580,7 +754,7 @@ function buildApron(kit, rig, [main, accent = main]) {
   kit.add(rig.spine, torsoShell(0.036, -0.36, 0.14, { arc: [-1.1, 2.2], flare: 0.06, collar: false }), cloth);
   kit.add(rig.spine, torsoShell(0.04, 0.12, 0.16, { collar: false }), tie, { hull: false });
   kit.add(rig.spine, torus(0.112, 0.012), tie, { p: [0, 0.56, 0.02], r: [Math.PI / 2 - 0.5, 0, 0], hull: false });
-  kit.add(rig.spine, rbox(0.17, 0.09, 0.014), tie, { p: [0, -0.1, 0.235 * TORSO_Z + 0.05], hull: false });
+  kit.add(rig.spine, rbox(0.17, 0.09, 0.014), tie, { p: [0, -0.1, frontZ(0.03, 0, 0.05)], hull: false });
 }
 
 function buildBottom(kit, rig, [main, accent = main], params) {
@@ -590,9 +764,17 @@ function buildBottom(kit, rig, [main, accent = main], params) {
     const long = params.kind === 'long-skirt';
     const points = (long ? [[0.236, 0.09], [0.25, 0], [0.275, -0.25], [0.29, -0.5], [0.275, -0.505]] : [[0.236, 0.09], [0.262, 0], [0.33, -0.25], [0.315, -0.255]]).map(([r, y]) => new THREE.Vector2(r, y));
     const skirt = new THREE.LatheGeometry(points.reverse(), 36);
-    skirt.scale(TORSO_X, 1, 0.88);
+    skirt.scale(TORSO_X * (1 + BELLY), 1, 0.88 * deep() * (1 + BELLY));
     kit.add(rig.pelvis, skirt, cloth);
     kit.add(rig.pelvis, torsoShell(off + 0.012, 0.05, 0.1, { collar: false }), kit.mat(shade(main, -0.1)), { hull: false });
+    return;
+  }
+  if (params.kind === 'mawashi') {
+    const sash = kit.mat(accent, { side: THREE.DoubleSide });
+    kit.add(rig.pelvis, torsoShell(0.014, -0.1, 0.02, { closed: true, collar: false }), cloth);
+    kit.add(rig.pelvis, torsoShell(0.034, -0.02, 0.15, { collar: false }), cloth);
+    kit.add(rig.pelvis, torsoShell(0.04, -0.3, -0.01, { arc: [-0.36, 0.72], flare: 0.02, collar: false }), sash);
+    kit.add(rig.pelvis, ball(0.06, [1.3, 0.8, 0.7]), cloth, { p: [0, 0.08, -(torsoR(0.08) * TORSO_Z + 0.05)] });
     return;
   }
   const shorts = params.kind === 'shorts';
@@ -601,7 +783,7 @@ function buildBottom(kit, rig, [main, accent = main], params) {
     kit.add(leg.thigh, limb(DIM.leg + 0.016, shorts ? 0.15 : DIM.thigh), cloth);
     if (!shorts) {
       kit.add(leg.shin, limb(DIM.leg + 0.01, DIM.shin - 0.04), cloth);
-      if (params.cuffs) kit.add(leg.shin, cyl(0.108, 0.108, 0.045), kit.mat(accent), { p: [0, -DIM.shin + 0.05, 0], hull: false });
+      if (params.cuffs) kit.add(leg.shin, cyl(DIM.leg + 0.016, DIM.leg + 0.016, 0.045), kit.mat(accent), { p: [0, -DIM.shin + 0.05, 0], hull: false });
       if (params.stripe) {
         kit.add(leg.thigh, rbox(0.014, DIM.thigh, 0.034), kit.mat(accent), { p: [leg.side * (DIM.leg + 0.014), -DIM.thigh / 2, 0], hull: false });
         kit.add(leg.shin, rbox(0.014, DIM.shin - 0.05, 0.034), kit.mat(accent), { p: [leg.side * (DIM.leg + 0.008), -(DIM.shin - 0.05) / 2, 0], hull: false });
@@ -627,8 +809,8 @@ function buildShoes(kit, rig, [main, accent = main], params) {
     if (kind === 'sneaker') kit.add(leg.foot, rbox(0.07, 0.014, 0.05), sole, { p: [0, 0.03, 0.075], r: [0.5, 0, 0], hull: false });
     if (kind === 'boot' || kind === 'rainboot') {
       const height = kind === 'boot' ? 0.14 : 0.2;
-      kit.add(leg.shin, cyl(0.108, 0.1, height), body, { p: [0, -DIM.shin + height / 2 - 0.01, 0] });
-      kit.add(leg.shin, cyl(0.112, 0.112, 0.03), kind === 'boot' ? kit.mat(shade(main, 0.08)) : sole, { p: [0, -DIM.shin + height - 0.02, 0], hull: false });
+      kit.add(leg.shin, cyl(DIM.leg + 0.016, DIM.leg + 0.008, height), body, { p: [0, -DIM.shin + height / 2 - 0.01, 0] });
+      kit.add(leg.shin, cyl(DIM.leg + 0.02, DIM.leg + 0.02, 0.03), kind === 'boot' ? kit.mat(shade(main, 0.08)) : sole, { p: [0, -DIM.shin + height - 0.02, 0], hull: false });
     }
   }
 }
@@ -726,6 +908,10 @@ function buildHair(kit, rig, color, params, covered) {
   }
   if (kind === 'bun' && !covered) kit.add(head, ball(0.15), hair, { p: [0, at(0.4), -0.14] });
   if (kind === 'bun' && covered) kit.add(head, ball(0.12), hair, { p: [0, at(-0.02), -0.44] });
+  if (kind === 'topknot' && !covered) {
+    kit.add(head, ball(0.085), hair, { p: [0, at(0.42), -0.04] });
+    kit.add(head, ball(1, [0.05, 0.04, 0.13]), hair, { p: [0, at(0.45), 0.07], r: [0.25, 0, 0] });
+  }
   if (kind === 'curly') {
     const puff = (theta, phi, size) => kit.add(head, ball(size), hair, { p: [Math.sin(theta) * Math.sin(phi) * 0.4, at(Math.cos(theta) * 0.38), Math.sin(theta) * Math.cos(phi) * 0.38] });
     if (!covered) {
@@ -781,7 +967,7 @@ function buildNeck(kit, rig, [main, accent = main], params, lift) {
   switch (params.kind) {
     case 'scarf': {
       const wrap = torus(0.125, 0.052);
-      wrap.scale(1.15, 1.1, 0.75);
+      wrap.scale(1.15 * wide(), 1.1, 0.75 * deep());
       kit.add(spine, wrap, c, { p: [0, 0.6, 0], r: [Math.PI / 2, 0, 0] });
       kit.add(spine, rbox(0.1, 0.24, 0.035), c, { p: [0.085, 0.45, front(0.45, 0.085) + 0.014], r: [0, 0.3, -0.1] });
       kit.add(spine, rbox(0.104, 0.04, 0.039), a, { p: [0.096, 0.36, front(0.36, 0.096) + 0.014], r: [0, 0.3, -0.1], hull: false });
@@ -957,17 +1143,102 @@ function buildProp(kit, rig, [main, accent = main], params) {
   }
 }
 
+/* ---------- models ---------- */
+
+/** One primitive of a shape recipe, sized to fill its box. */
+function pieceGeometry(piece) {
+  const [x, y, z] = piece.size;
+  switch (piece.shape) {
+    case 'box':
+      return rbox(x, y, z, Math.max(0.004, piece.round || Math.min(x, y, z) * 0.04));
+    case 'cylinder': { const g = new THREE.CylinderGeometry(0.5, 0.5, 1, 28); g.scale(x, y, z); return g; }
+    case 'cone': { const g = new THREE.ConeGeometry(0.5, 1, 28); g.scale(x, y, z); return g; }
+    case 'capsule': {
+      const r = Math.min(x, z) / 2;
+      const g = new THREE.CapsuleGeometry(r, Math.max(0.001, y - 2 * r), 6, 18);
+      g.scale(x / (2 * r), 1, z / (2 * r));
+      return g;
+    }
+    case 'torus': {
+      const tube = Math.min(z, x / 2 - 0.001) / 2;
+      const g = new THREE.TorusGeometry(Math.max(0.001, x / 2 - tube), tube, 10, 32);
+      g.scale(1, y / x, 1);
+      return g;
+    }
+    default: { const g = new THREE.SphereGeometry(0.5, 24, 16); g.scale(x, y, z); return g; }
+  }
+}
+
+function addPieces(kit, parent, model) {
+  const palette = model.palette?.length ? model.palette : ['#9AA3AD'];
+  for (const piece of model.pieces || []) {
+    if (!Array.isArray(piece.size) || piece.size.some((value) => !(value > 0))) continue;
+    const turn = (piece.turn || [0, 0, 0]).map((value) => value * DEG);
+    kit.add(parent, pieceGeometry(piece), kit.mat(palette[piece.color] || palette[0]), { p: piece.at || [0, 0, 0], r: turn });
+  }
+}
+
+function disposeTree(root, kit) {
+  root.traverse((node) => {
+    if (!node.isMesh) return;
+    node.geometry.dispose();
+    if (!node.userData.hull) { node.material.map?.dispose(); node.material.dispose(); }
+  });
+  kit.hull?.dispose();
+}
+
+/**
+ * Builds an asset's 3D shape from its recipe (a palette and a list of pieces). The
+ * result has the same interface as a figure, so the stage treats both alike.
+ */
+export function buildModel(model, style = {}) {
+  const kit = new Kit({ material: 'cloth', outline: 'none', ...style });
+  const root = new THREE.Group();
+  addPieces(kit, root, model);
+  const bounds = new THREE.Box3().setFromObject(root);
+  if (bounds.isEmpty()) bounds.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
+  return { root, bounds, pose() {}, dispose: () => disposeTree(root, kit) };
+}
+
+/** Puts an item asset's model in a hand, on the back or on the head of a figure. */
+function attachModel(kit, rig, { slot, model, scale = 1, hangs = false }) {
+  const holder = new THREE.Group();
+  addPieces(kit, holder, model);
+  const box = new THREE.Box3().setFromObject(holder);
+  if (box.isEmpty()) return;
+  const size = box.getSize(new THREE.Vector3());
+  // Anything carried is brought down to a size a figure could hold.
+  const fit = Math.min(1, 0.7 / Math.max(size.x, size.y, size.z)) * scale;
+  const centre = box.getCenter(new THREE.Vector3());
+  holder.scale.setScalar(fit);
+  if (slot === 'back') {
+    holder.position.set(-centre.x * fit, 0.3 - centre.y * fit, -(torsoR(0.3) * TORSO_Z + 0.05 + (size.z * fit) / 2) - centre.z * fit);
+    rig.spine.add(holder);
+  } else if (slot === 'head') {
+    holder.position.set(-centre.x * fit, HEAD.y + HEAD.r * 0.9 - box.min.y * fit, -centre.z * fit);
+    rig.head.add(holder);
+  } else {
+    // In a hand: a bag hangs from it, anything else is held by its middle.
+    const y = hangs ? -box.max.y * fit + 0.03 : -centre.y * fit;
+    holder.position.set(-centre.x * fit, y, -centre.z * fit + (hangs ? 0 : 0.06));
+    (slot === 'left-hand' ? rig.gripL : rig.grip).add(holder);
+  }
+}
+
 const BUILDERS = { top: buildTop, outer: buildOuter, apron: buildApron, bottom: buildBottom, shoes: buildShoes, glasses: buildGlasses, mask: buildMask };
 
 /* ---------- assembly ---------- */
 
 /**
  * Builds a figure for `look`. `style`: { material: 'cloth' | 'clay' | 'vinyl' | 'toon' | 'paper',
- * outline: 'sticker' | 'parts' | 'none', ghost: true for a plain mannequin (part thumbnails) }.
+ * outline: 'sticker' | 'parts' | 'none', ghost: true for a plain mannequin (part thumbnails),
+ * held: [{ slot, model, scale, hangs }] for item assets attached to the character }.
  */
 export function buildFigure(look, catalog, style = {}) {
   const kit = new Kit({ material: 'cloth', outline: 'none', ghost: false, ...style });
+  const limits = shapeBody(kit.style.ghost ? 0 : look.build);
   const rig = createRig();
+  rig.limits = limits;
   const part = (id) => catalog.parts.find((entry) => entry.id === id);
   const worn = (slot) => {
     const entry = look.wear?.[slot];
@@ -975,8 +1246,14 @@ export function buildFigure(look, catalog, style = {}) {
     return def ? { def, colors: def.colors.map((color, i) => entry.colors?.[i] || color) } : null;
   };
 
-  buildBody(kit, rig, kit.style.ghost ? GHOST : look.skin || '#EDC29B');
-  if (!kit.style.ghost) buildFace(kit, rig, look.expression);
+  const skin = kit.style.ghost ? GHOST : look.skin || '#EDC29B';
+  const hairColor = look.hair?.colors?.[0] || catalog.hair_colors[0];
+  buildBody(kit, rig, skin);
+  if (!kit.style.ghost) {
+    buildFace(kit, rig, look, hairColor);
+    // A mask sits where the nose is, so the nose is left out under one.
+    if (!look.wear?.mask) buildNose(kit, rig, look.face?.nose || 'button', skin);
+  }
 
   for (const slot of ['bottom', 'top', 'outer', 'shoes', 'glasses', 'mask']) {
     const item = worn(slot);
@@ -992,9 +1269,10 @@ export function buildFigure(look, catalog, style = {}) {
   const hat = worn('hat');
   const covered = hat ? buildHat(kit, rig, hat.colors, hat.def.params) : false;
   const hair = look.hair && catalog.hair.find((entry) => entry.id === look.hair.part);
-  if (hair) buildHair(kit, rig, look.hair.colors?.[0] || catalog.hair_colors[0], hair.params, covered);
+  if (hair) buildHair(kit, rig, hairColor, hair.params, covered);
   const prop = worn('prop');
   if (prop) buildProp(kit, rig, prop.colors, prop.def.params);
+  for (const held of kit.style.held || []) attachModel(kit, rig, held);
 
   const handAt = new THREE.Vector3();
   return {
@@ -1007,13 +1285,6 @@ export function buildFigure(look, catalog, style = {}) {
         for (const hook of kit.hooks) hook(hand);
       }
     },
-    dispose() {
-      rig.root.traverse((node) => {
-        if (!node.isMesh) return;
-        node.geometry.dispose();
-        if (!node.userData.hull) { node.material.map?.dispose(); node.material.dispose(); }
-      });
-      kit.hull?.dispose();
-    },
+    dispose: () => disposeTree(rig.root, kit),
   };
 }

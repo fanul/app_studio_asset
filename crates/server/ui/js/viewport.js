@@ -9,18 +9,20 @@ import { api } from './api.js';
 import { state, on, emit, run, assetDoc } from './store.js';
 import { Stage3D, captureViews, webglAvailable } from './studio.js';
 import { prefs, setPref, STAGES, OPTIONS } from './prefs.js';
-import { wardrobe, lookOf } from './wardrobe.js';
+import { wardrobe, lookOf, subjectOf } from './wardrobe.js';
 import { play } from './sound.js';
 
 const ANGLES = ['front', 'three_quarter', 'side', 'back', 'top', 'face'];
 let stage = null;
 let menuOpen = false;
 
-/** What the stage shows for the active asset: only characters have a figure. */
+/** What the stage shows for the active asset: a figure, a 3D model, or the reference board. */
 function shapeFor(asset) {
-  if (asset && asset.type !== 'character') return 'board';
-  if (!stage) return asset ? 'board' : '3d';
-  return prefs.shape;
+  if (!asset) return '3d';
+  if (!stage || !subjectOf(asset)) return 'board';
+  if (asset.type === 'character') return prefs.shape;
+  // The paper cut-out and the pair are figure views; a model is shown in 3D or on the board.
+  return prefs.shape === 'board' ? 'board' : '3d';
 }
 
 function syncShell() {
@@ -38,11 +40,11 @@ function syncShell() {
 
 function syncStage() {
   if (!stage) return;
-  const look = state.mode === 'assets' && state.shape !== 'board' ? lookOf(state.asset) : null;
+  const subject = state.mode === 'assets' && state.shape !== 'board' ? subjectOf(state.asset) : null;
   stage.setStage(STAGES[prefs.stage]);
   stage.setStyle({ shape: state.shape === 'board' ? '3d' : state.shape, material: prefs.material, outline: prefs.outline, quality: prefs.quality });
   stage.setPlaying(state.motionPlaying);
-  stage.setLook(look, wardrobe.catalog);
+  stage.setSubject(subject, wardrobe.catalog);
 }
 
 function statusLine(asset) {
@@ -58,12 +60,15 @@ function choice(group, value, current, onPick) {
 function displayMenu() {
   const set = (key) => (value) => { setPref(key, value); play('tab'); emit('prefs'); };
   const character = state.asset?.type === 'character' || !state.asset;
+  const shown = !state.asset || !!subjectOf(state.asset);
+  const options = (key) => (key === 'shape' && !character ? ['3d', 'board'] : OPTIONS[key]);
+  const current = (key) => (key === 'shape' && !character ? state.shape : prefs[key]);
   const section = (key, columns) => h('fieldset', { class: 'menu-group' }, h('legend', { text: t(`display.${key}.title`) }),
-    h('div', { class: 'seg seg-grid', style: { '--columns': String(columns) } }, OPTIONS[key].map((value) => choice(key, value, prefs[key], set(key)))));
+    h('div', { class: 'seg seg-grid', style: { '--columns': String(columns) } }, options(key).map((value) => choice(key, value, current(key), set(key)))));
   const languageSelect = h('select', { id: 'display-language', onChange: async () => { await setLanguage(languageSelect.value, { remember: true }); emit('lang'); } },
     LANGUAGES.map((entry) => h('option', { value: entry.code, text: entry.name, selected: entry.code === language() })));
   return h('div', { class: 'display-menu', id: 'display-menu', role: 'dialog', 'aria-label': t('display.title') },
-    character && stage ? [section('shape', 2), section('stage', 3), section('material', 2), section('outline', 3), section('quality', 3)] : null,
+    shown && stage ? [section('shape', 2), section('stage', 3), section('material', 2), section('outline', 3), section('quality', 3)] : null,
     h('fieldset', { class: 'menu-group' }, h('legend', { text: t('display.other') }),
       h('div', { class: 'field' }, h('label', { for: 'display-language', text: t('header.language') }), languageSelect)));
 }
@@ -88,9 +93,10 @@ function renderOverlay() {
   }
 
   const controls = h('div', { class: 'stage-controls' });
-  if (look) {
+  if (figure && asset) {
+    // A model has no face: its sixth view is simply a closer look.
     add(controls, h('div', { class: 'seg seg-grid views', role: 'group', 'aria-label': t('studio.views'), style: { '--columns': '3' } },
-      ANGLES.map((angle) => h('button', { class: 'seg-item', type: 'button', 'aria-pressed': String(state.angle === angle), onClick: () => run('angle.set', angle) }, t(`angle.${angle}`)))));
+      ANGLES.map((angle) => h('button', { class: 'seg-item', type: 'button', 'aria-pressed': String(state.angle === angle), onClick: () => run('angle.set', angle) }, t(angle === 'face' && !look ? 'angle.close' : `angle.${angle}`)))));
   }
   const row = h('div', { class: 'stage-row' });
   if (look?.motion) {
@@ -121,13 +127,13 @@ function mount() {
   });
 }
 
-/** Renders the six reference views from the figure and stores them on the asset. */
+/** Renders the six reference views from the figure or model and stores them on the asset. */
 export async function captureReference() {
   const asset = state.asset;
-  const look = lookOf(asset);
+  const subject = subjectOf(asset);
   // A locked "images" component means the reference images are the user's own: keep them.
-  if (!look || !webglAvailable() || asset.locks.includes('images')) return;
-  const shots = await captureViews(look, wardrobe.catalog, state.meta.views);
+  if (!subject || !webglAvailable() || asset.locks.includes('images')) return;
+  const shots = await captureViews(subject, wardrobe.catalog, state.meta.views);
   const images = [];
   for (const shot of shots) {
     const file = await api.upload(new File([shot.blob], `${asset.slug || 'figure'}-${shot.view}.png`, { type: 'image/png' }));
@@ -158,6 +164,8 @@ export function initViewport() {
   mount();
   const sync = () => { syncShell(); syncStage(); renderOverlay(); };
   on(['asset', 'mode', 'prefs', 'lang'], sync);
+  // A carried item may have changed shape, or the library may have just loaded it.
+  on('assets', () => { if (state.asset?.attachments?.length) syncStage(); });
   on('view', () => { stage?.setPlaying(state.motionPlaying); renderOverlay(); });
   on('status', () => { const line = $('#stage-status'); if (line && state.asset) line.textContent = statusLine(state.asset); });
   document.addEventListener('pointerdown', (event) => {

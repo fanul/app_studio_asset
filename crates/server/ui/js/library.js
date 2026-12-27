@@ -6,6 +6,7 @@ import { icon } from './icons.js';
 import { t, tOr } from './i18n.js';
 import { mediaUrl } from './api.js';
 import { state, on, run, refreshLibrary } from './store.js';
+import { assetArt, subjectOf } from './wardrobe.js';
 
 let searchTimer = null;
 let stageInspector = null;
@@ -21,6 +22,8 @@ function statusBadge(status) {
 }
 
 function thumbnail(asset, size = 64) {
+  // An asset with a figure or a model is drawn from it, so a card always shows what the stage will.
+  if (subjectOf(asset)) return h('span', { class: 'card-thumb card-thumb-live', style: { width: `${size}px`, height: `${size}px` } }, assetArt(asset));
   const file = asset.thumbnail || asset.reference_images[0]?.file;
   return file
     ? h('img', { class: 'card-thumb', src: mediaUrl(file), alt: '', width: size, height: size, loading: 'lazy', draggable: 'false' })

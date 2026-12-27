@@ -7,8 +7,9 @@ import { icon } from './icons.js';
 import { t, language } from './i18n.js';
 import { api, mediaUrl } from './api.js';
 import { state, emit, run, edit, refreshLibrary } from './store.js';
-import { thumbnail } from './studio.js';
+import { thumbnail, modelThumbnail } from './studio.js';
 import { play } from './sound.js';
+import { toast } from './dialogs.js';
 
 export const wardrobe = { catalog: null };
 
@@ -29,6 +30,21 @@ export function defaultLook() {
 
 /** The look of a character asset; older characters without one show the default figure. */
 export const lookOf = (asset) => (asset?.type === 'character' ? asset.character?.look || defaultLook() : null);
+
+/** The item models a character carries: its attachments whose item has a 3D shape. */
+export function heldOf(asset) {
+  return (asset?.attachments || []).flatMap((attachment) => {
+    const item = state.catalog.find((view) => view.asset.id === attachment.item_asset_id)?.asset;
+    return item?.model ? [{ slot: attachment.slot, model: item.model, scale: attachment.offset?.scale || 1, hangs: item.item?.category === 'bag' }] : [];
+  });
+}
+
+/** What the 3D stage draws for an asset: a figure, a model, or nothing (null). */
+export function subjectOf(asset) {
+  if (!asset) return null;
+  if (asset.type === 'character') return { look: lookOf(asset), held: heldOf(asset) };
+  return asset.model?.pieces?.length ? { model: asset.model } : null;
+}
 
 /** Edits the active character's look as one undo step. */
 export function editLook(mutator, options = {}) {
@@ -100,9 +116,10 @@ const needsCharacter = () => h('div', { class: 'empty' }, h('span', { class: 'em
 
 const TYPE_ICON = { character: 'person', item: 'components', prop: 'components', outfit: 'shirt', accessory: 'glasses', pose: 'pose', animation: 'play_animation', effect: 'generate', environment: 'image' };
 
-function assetArt(asset) {
-  const look = lookOf(asset);
-  if (look) return thumbnail(look, wardrobe.catalog, { frame: 'body' });
+export function assetArt(asset) {
+  const subject = subjectOf(asset);
+  if (subject?.look) return thumbnail(subject.look, wardrobe.catalog, { frame: 'body', held: subject.held });
+  if (subject?.model) return modelThumbnail(subject.model);
   const file = asset.thumbnail || asset.reference_images[0]?.file;
   return file ? h('img', { src: mediaUrl(file), alt: '', loading: 'lazy', draggable: 'false' }) : h('span', { class: 'tile-none' }, icon(TYPE_ICON[asset.type] || 'components', 30));
 }
@@ -115,7 +132,8 @@ function composeBox() {
   return h('form', { class: 'compose', onSubmit: submit },
     h('label', { class: 'compose-title', for: id, text: t('compose.title') }),
     h('div', { class: 'compose-row' }, input, h('button', { class: 'btn btn-primary', type: 'submit' }, t('compose.action'))),
-    h('p', { class: 'compose-result', role: 'status' }, result ? h('span', { text: result }) : h('span', { class: 'compose-hint', text: t('compose.hint') })));
+    h('p', { class: 'compose-result', role: 'status' }, result ? h('span', { text: result }) : h('span', { class: 'compose-hint', text: t('compose.hint') })),
+    state.compose.missed ? h('button', { class: 'btn btn-light btn-wide', type: 'button', onClick: () => run('recipe.open', state.compose.text) }, icon('generate', 18), h('span', { text: t('recipe.ask') })) : null);
 }
 
 let searchTimer = null;
@@ -259,30 +277,77 @@ export function motionTab(advanced) {
 
 /* ---------- face ---------- */
 
+const BUILD_STEPS = [[-40, 'thin'], [-18, 'slim'], [0, 'average'], [22, 'stocky'], [44, 'heavy']];
+const buildName = (build) => BUILD_STEPS.reduce((best, step) => (Math.abs(step[0] - build) < Math.abs(best[0] - build) ? step : best))[1];
+
 export function faceTab() {
   if (!lookOf(state.asset)) return needsCharacter();
   const look = lookOf(state.asset);
   const catalog = wardrobe.catalog;
-  const head = (extra) => ({ skin: look.skin, hair: look.hair, expression: look.expression, pose: 'idle', motion: '', wear: {}, ...extra });
+  const face = { eyes: '', nose: '', mouth: '', marks: [], ...look.face };
+  const head = (extra) => ({ skin: look.skin, hair: look.hair, face, build: look.build, expression: 'neutral', pose: 'idle', motion: '', wear: {}, ...extra });
   const hairColor = look.hair?.colors?.[0] || catalog.hair_colors[0];
+  const setFace = (change) => { play('pick'); editLook((draft) => { draft.face = { eyes: '', nose: '', mouth: '', marks: [], ...draft.face }; change(draft.face); }); };
+  // One shape of the face: a row of heads that differ only in that shape.
+  const shape = (key, entries) => [
+    h('h3', { class: 'section-title', text: t(`face.${key}`) }),
+    tiles(t(`face.${key}`), entries.map((entry) => tile({
+      id: `${key}-${entry.id}`, name: nameOf(entry), picked: (face[key] || entries[0].id) === entry.id,
+      art: thumbnail(head({ face: { ...face, [key]: entry.id } }), catalog, { frame: 'head' }),
+      onPick: () => setFace((draft) => { draft[key] = entry.id; }),
+    }))),
+  ];
+  const buildId = uid('build');
+  const slider = h('input', { id: buildId, type: 'range', min: -50, max: 50, step: 1, value: look.build || 0, 'aria-describedby': `${buildId}-value`,
+    onInput: () => { document.getElementById(`${buildId}-value`).textContent = t(`build.${buildName(Number(slider.value))}`); editLook((draft) => { draft.build = Number(slider.value); }, { coalesce: 'build' }); } });
   return [
     heading('rail.face', 'identity'),
     h('h3', { class: 'section-title', text: t('face.expression') }),
     tiles(t('face.expression'), catalog.expressions.map((expression) => tile({ id: expression.id, name: nameOf(expression), picked: look.expression === expression.id, art: thumbnail(head({ expression: expression.id }), catalog, { frame: 'head' }), onPick: () => { play('pick'); editLook((draft) => { draft.expression = expression.id; }); } }))),
+    shape('eyes', catalog.eyes),
+    shape('nose', catalog.noses),
+    shape('mouth', catalog.mouths),
+    h('h3', { class: 'section-title', text: t('face.marks') }),
+    h('p', { class: 'hint', text: t('face.marks_hint') }),
+    tiles(t('face.marks'), catalog.marks.map((mark) => tile({
+      id: `mark-${mark.id}`, name: nameOf(mark), picked: face.marks.includes(mark.id),
+      art: thumbnail(head({ face: { ...face, marks: [mark.id] } }), catalog, { frame: 'head' }),
+      onPick: () => setFace((draft) => { draft.marks = draft.marks.includes(mark.id) ? draft.marks.filter((id) => id !== mark.id) : [...draft.marks, mark.id]; }),
+    }))),
     h('h3', { class: 'section-title', text: t('face.hair') }),
     tiles(t('face.hair'), [
       tile({ id: 'hair-none', name: t('face.no_hair'), picked: !look.hair, art: emptyArt(), onPick: () => { play('pick'); editLook((draft) => { draft.hair = null; }); } }),
-      ...catalog.hair.map((hair) => tile({ id: hair.id, name: nameOf(hair), picked: look.hair?.part === hair.id, art: thumbnail(head({ hair: { part: hair.id, colors: [hairColor] }, expression: 'neutral' }), catalog, { frame: 'hair' }), onPick: () => { play('pick'); editLook((draft) => { draft.hair = { part: hair.id, colors: draft.hair?.colors || [] }; }); } })),
+      ...catalog.hair.map((hair) => tile({ id: hair.id, name: nameOf(hair), picked: look.hair?.part === hair.id, art: thumbnail(head({ hair: { part: hair.id, colors: [hairColor] } }), catalog, { frame: 'hair' }), onPick: () => { play('pick'); editLook((draft) => { draft.hair = { part: hair.id, colors: draft.hair?.colors || [] }; }); } })),
     ]),
     look.hair ? [h('h3', { class: 'section-title', text: t('face.hair_color') }), swatches(t('face.hair_color'), catalog.hair_colors, hairColor, (value, dragging) => editLook((draft) => { draft.hair.colors = [value]; }, { coalesce: dragging ? 'hair.color' : null }))] : null,
     h('h3', { class: 'section-title', text: t('face.skin') }),
     swatches(t('face.skin'), catalog.skins, look.skin, (value, dragging) => editLook((draft) => { draft.skin = value; }, { coalesce: dragging ? 'skin' : null })),
+    h('h3', { class: 'section-title', text: t('face.body') }),
+    h('div', { class: 'field' },
+      h('label', { for: buildId }, t('face.build'), ' · ', h('strong', { id: `${buildId}-value`, text: t(`build.${buildName(look.build || 0)}`) })),
+      slider,
+      segmented(t('face.build'), BUILD_STEPS.map(([value, key]) => ({ value, label: t(`build.${key}`) })), BUILD_STEPS.find(([, key]) => key === buildName(look.build || 0))[0], (value) => { play('pick'); editLook((draft) => { draft.build = value; }); })),
   ];
 }
 
 /* ---------- actions ---------- */
 
 const list = (items) => new Intl.ListFormat(language(), { style: 'long', type: 'conjunction' }).format(items);
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+}
+
+/** Finds the JSON object in a model's answer, with or without a code fence or chatter around it. */
+function readRecipe(text) {
+  const from = text.indexOf('{');
+  const to = text.lastIndexOf('}');
+  if (from < 0 || to <= from) return null;
+  try {
+    const recipe = JSON.parse(text.slice(from, to + 1));
+    return recipe && typeof recipe === 'object' && !Array.isArray(recipe) ? recipe : null;
+  } catch { return null; }
+}
 
 /** Makes sure a character is open, creating a fresh one when needed. */
 async function ensureCharacter() {
@@ -295,11 +360,14 @@ export function wardrobeActions({ guarded }) {
   return {
     'look.compose': (text) => guarded(async () => {
       if (!text.trim()) { state.compose.result = t('compose.empty'); emit('panel'); return; }
-      if (!(await ensureCharacter())) return;
-      const composed = await api.post('/wardrobe/compose', { text, base: lookOf(state.asset) });
+      // Ask first, create second: words nobody knows must not leave an empty character behind.
+      const composed = await api.post('/wardrobe/compose', { text, base: lookOf(state.asset) || defaultLook() });
+      state.compose.missed = !composed.matched.length;
       if (!composed.matched.length) {
         state.compose.result = t('compose.no_match');
         play('error');
+      } else if (!(await ensureCharacter())) {
+        return;
       } else {
         const words = list(composed.matched.map((id) => nameOf(wardrobe.catalog.words.find((word) => word.id === id))));
         const parts = composed.applied.map((entry) => nameOf(partOf(entry.part)));
@@ -317,5 +385,40 @@ export function wardrobeActions({ guarded }) {
       play('roll');
     }),
     'motion.toggle': () => { state.motionPlaying = !state.motionPlaying; emit('panel'); emit('view'); },
+    // The recipe door: hand a language model the catalogue, take a recipe back.
+    'recipe.open': (brief) => { if (brief) state.recipe.brief = brief; state.folds.add('recipe.title'); state.rail = 'library'; emit('rail'); document.getElementById('recipe-brief')?.scrollIntoView({ block: 'center' }); },
+    'recipe.prompt': () => guarded(async () => {
+      const { prompt } = await api.get('/recipes/prompt', { brief: state.recipe.brief, type: state.recipe.type });
+      state.recipe.prompt = prompt;
+      const copied = await copyText(prompt);
+      toast(t(copied ? 'recipe.prompt_copied' : 'recipe.copy_by_hand'), copied ? 'success' : 'info');
+      emit('panel');
+    }),
+    'recipe.create': () => guarded(async () => {
+      const recipe = readRecipe(state.recipe.answer);
+      state.recipe.issues = [];
+      state.recipe.error = recipe ? '' : t('recipe.not_json');
+      if (!recipe) { play('error'); emit('panel'); return; }
+      if (!recipe.brief && state.recipe.brief) recipe.brief = state.recipe.brief;
+      try {
+        const saved = await api.post('/recipes', recipe);
+        state.recipe.answer = '';
+        await run('asset.adopt', saved);
+      } catch (error) {
+        if (error.code !== 'validation_failed') throw error;
+        // What is wrong goes back to the writer, field by field.
+        state.recipe.issues = error.issues;
+        play('error');
+        emit('panel');
+      }
+    }),
+    'recipe.copy_issues': async () => {
+      const lines = state.recipe.issues.map((issue) => `${issue.field}: ${issue.code}${issue.detail ? ` (${issue.detail})` : ''}`);
+      toast(t((await copyText(`${t('recipe.fix_request')}\n${lines.join('\n')}`)) ? 'recipe.issues_copied' : 'recipe.copy_by_hand'), 'success');
+    },
+    'recipe.copy_asset': () => guarded(async () => {
+      const recipe = await api.get(`/assets/${state.asset.id}/recipe`);
+      toast(t((await copyText(JSON.stringify(recipe, null, 2))) ? 'recipe.asset_copied' : 'recipe.copy_by_hand'), 'success');
+    }),
   };
 }

@@ -140,15 +140,98 @@ async function pickFile(accept = 'image/png,image/jpeg,image/webp,image/gif,imag
 
 const drafts = { type: 'character', name: '', template: '', packageName: '', stageName: '' };
 
-const openFolds = new Set();
-
 /** A collapsible section for the less common controls; it remembers whether it was open. */
-function fold(titleKey, children, { id = titleKey } = {}) {
-  const details = h('details', { class: 'fold', open: openFolds.has(id) },
-    h('summary', { class: 'fold-head' }, h('span', { text: t(titleKey) }), icon('chevron', 18)),
+function fold(titleKey, children, { id = titleKey, params } = {}) {
+  const details = h('details', { class: 'fold', open: state.folds.has(id) },
+    h('summary', { class: 'fold-head' }, h('span', { text: t(titleKey, params) }), icon('chevron', 18)),
     h('div', { class: 'fold-body' }, children));
-  details.addEventListener('toggle', () => { if (details.open) openFolds.add(id); else openFolds.delete(id); });
+  details.addEventListener('toggle', () => { if (details.open) state.folds.add(id); else state.folds.delete(id); });
   return details;
+}
+
+/** The recipe door: ask any language model for a recipe, then paste its answer here. */
+function recipeFold() {
+  const draft = state.recipe;
+  const types = state.meta.asset_types.map((entry) => ({ value: entry.type, label: t(`type.${entry.type}`) }));
+  const brief = h('textarea', { id: 'recipe-brief', rows: 2, maxlength: 600, value: draft.brief, placeholder: t('recipe.brief_placeholder'), onInput: () => { draft.brief = brief.value; } });
+  const answer = h('textarea', { rows: 5, class: 'mono', spellcheck: 'false', value: draft.answer, placeholder: t('recipe.answer_placeholder'), onInput: () => { draft.answer = answer.value; } });
+  if (draft.error) answer.setAttribute('aria-invalid', 'true');
+  return fold('recipe.title', [
+    h('p', { class: 'hint', text: t('recipe.hint') }),
+    h('ol', { class: 'steps' },
+      h('li', {},
+        wrap(t('recipe.brief'), brief),
+        wrap(t('field.type'), selectControl(types, draft.type, (value) => { draft.type = value; })),
+        button('recipe.copy_prompt', () => { if (!draft.brief.trim()) { brief.setAttribute('aria-invalid', 'true'); brief.focus(); return; } run('recipe.prompt'); }, { iconName: 'copy' }),
+        draft.prompt ? h('details', {}, h('summary', { class: 'hint', text: t('recipe.show_prompt') }), h('textarea', { rows: 6, class: 'mono', readonly: true, value: draft.prompt, 'aria-label': t('recipe.show_prompt') })) : null),
+      h('li', {}, h('p', { text: t('recipe.step_model') })),
+      h('li', {},
+        wrap(t('recipe.answer'), answer),
+        draft.error ? h('p', { class: 'field-issue is-error' }, icon('error', 16), h('span', { text: draft.error })) : null,
+        draft.issues.length ? [
+          h('ul', { class: 'issues' }, draft.issues.map((issue) => h('li', { class: 'issue is-error' }, icon('error', 18), h('span', { class: 'row-main' }, h('strong', { text: t(`issue.${issue.code}`, { detail: issue.detail }) }), h('span', { class: 'muted', text: issue.field }))))),
+          button('recipe.copy_issues', () => run('recipe.copy_issues'), { kind: 'ghost', iconName: 'copy' }),
+        ] : null,
+        button('recipe.create', () => run('recipe.create'), { kind: 'primary', iconName: 'plus' }))),
+    state.asset ? button('recipe.copy_asset', () => run('recipe.copy_asset'), { kind: 'ghost', iconName: 'copy', params: { name: state.asset.name } }) : null,
+  ]);
+}
+
+const SHAPES = ['ball', 'box', 'cylinder', 'cone', 'capsule', 'torus'];
+
+/** "Shape": the 3D form of an asset that is not a character, piece by piece. */
+function shapePanel() {
+  const model = state.asset.model;
+  const title = h('h2', { class: 'panel-title', id: 'panel-title', text: t('rail.shape') });
+  if (!model) {
+    return [title, empty('shape.none', 'shape.none_body', h('div', { class: 'btn-row' },
+      button('shape.start', () => edit((asset) => { asset.model = { palette: ['#3F7FB5', '#FAFAF7'], pieces: [{ shape: 'box', size: [0.6, 0.6, 0.6], at: [0, 0.3, 0], turn: [0, 0, 0], color: 0, round: 0.05 }] }; }, { source: 'structure' }), { kind: 'primary', iconName: 'plus' }),
+      button('recipe.ask', () => { state.recipe.type = state.asset.type; run('recipe.open', state.asset.name); }, { iconName: 'generate' })))];
+  }
+  const triple = (path, labelKey, step, min) => h('div', { class: 'field' }, h('span', { class: 'label', text: t(labelKey) }),
+    h('div', { class: 'field-row' }, ['x', 'y', 'z'].map((axis, index) => numberField(`${path}.${index}`, `field.${axis}`, { step, min }))));
+  const json = h('textarea', { rows: 8, class: 'mono', spellcheck: 'false', value: JSON.stringify(model, null, 1) });
+  json.addEventListener('change', () => {
+    try {
+      const parsed = JSON.parse(json.value);
+      if (!Array.isArray(parsed?.palette) || !Array.isArray(parsed?.pieces)) throw new Error('not a model');
+      json.removeAttribute('aria-invalid');
+      edit((asset) => { asset.model = parsed; }, { source: 'structure' });
+    } catch { json.setAttribute('aria-invalid', 'true'); }
+  });
+  return [
+    title,
+    group('shape.palette', [
+      h('p', { class: 'hint', text: t('shape.palette_hint') }),
+      h('ul', { class: 'swatches' }, model.palette.map((color, index) => {
+        const valid = /^#[0-9a-fA-F]{6}$/.test(color);
+        const picker = h('input', { type: 'color', value: valid ? color : '#888888', 'aria-label': t('appearance.color_n', { n: index + 1 }), onInput: () => edit((asset) => { asset.model.palette[index] = picker.value.toUpperCase(); }, { coalesce: `model.palette.${index}` }) });
+        const used = model.pieces.some((piece) => piece.color === index);
+        return h('li', {}, picker, h('code', { text: `${index + 1} · ${color}` }),
+          used ? null : iconButton('trash', 'common.remove_named', () => edit((asset) => { asset.model.palette.splice(index, 1); for (const piece of asset.model.pieces) if (piece.color > index) piece.color -= 1; }, { source: 'structure' }), { params: { name: color } }));
+      })),
+      model.palette.length < 8 ? button('appearance.add_color', () => edit((asset) => asset.model.palette.push('#9AA3AD'), { source: 'structure' }), { iconName: 'plus' }) : null,
+    ], { lock: 'item_geometry' }),
+    group('shape.pieces', [
+      h('p', { class: 'hint', text: t('shape.pieces_hint') }),
+      model.pieces.map((piece, index) => {
+        const path = `model.pieces.${index}`;
+        return fold('shape.piece_n', [
+          wrap(t('shape.kind'), selectControl(SHAPES.map((shape) => ({ value: shape, label: t(`shape.kind_${shape}`) })), piece.shape, (value) => edit((asset) => { asset.model.pieces[index].shape = value; }, { source: 'structure' }))),
+          triple(`${path}.size`, 'shape.size', 0.05, 0.01),
+          triple(`${path}.at`, 'shape.at', 0.05),
+          triple(`${path}.turn`, 'shape.turn', 5),
+          piece.shape === 'box' ? numberField(`${path}.round`, 'shape.round', { step: 0.01, min: 0 }) : null,
+          wrap(t('shape.color'), selectControl(model.palette.map((color, at) => ({ value: String(at), label: `${at + 1} · ${color}` })), String(piece.color), (value) => edit((asset) => { asset.model.pieces[index].color = Number(value); }, { source: 'structure' }))),
+          h('div', { class: 'btn-row' },
+            button('shape.duplicate', () => edit((asset) => { const copy = structuredClone(asset.model.pieces[index]); copy.at[0] += 0.2; asset.model.pieces.splice(index + 1, 0, copy); }, { source: 'structure' }), { iconName: 'copy' }),
+            button('common.remove', () => edit((asset) => asset.model.pieces.splice(index, 1), { source: 'structure' }), { kind: 'ghost', iconName: 'trash' })),
+        ], { id: `piece-${index}`, params: { n: index + 1, kind: t(`shape.kind_${piece.shape}`) } });
+      }),
+      model.pieces.length < 64 ? button('shape.add', () => edit((asset) => asset.model.pieces.push({ shape: 'ball', size: [0.3, 0.3, 0.3], at: [0, 0.6, 0], turn: [0, 0, 0], color: 0, round: 0 }), { source: 'structure' }), { iconName: 'plus' }) : null,
+    ], { lock: 'item_geometry' }),
+    fold('shape.json', [wrap(t('shape.json_label'), json, { hint: t('shape.json_hint') }), button('recipe.ask', () => { state.recipe.type = state.asset.type; run('recipe.open', state.asset.name); }, { iconName: 'generate' })]),
+  ];
 }
 
 function libraryExtras() {
@@ -614,6 +697,7 @@ function metadataPanel() {
 function placeOf(field) {
   if (field.startsWith('character.look.wear')) return { rail: 'wear' };
   if (field.startsWith('character.look.pose') || field.startsWith('character.look.motion')) return { rail: 'motion' };
+  if (field.startsWith('model')) return { rail: 'shape' };
   if (field.startsWith('character.look')) return { rail: 'face' };
   const head = field.split('.')[0];
   const foldFor = { attachments: 'files.fold_relations', dependencies: 'files.fold_relations', variants: 'variants.title', files: 'files.fold_images', thumbnail: 'files.fold_images', reference_images: 'files.fold_images', character: 'files.fold_components', item: 'files.fold_components', palette: 'files.fold_style', consistency: 'files.fold_style', prompt_history: 'files.fold_generate', seed: 'files.fold_system' };
@@ -628,7 +712,7 @@ function validatePanel() {
     return h('li', { class: `issue is-${kind}` },
       icon(kind === 'error' ? 'error' : 'warn', 18),
       h('span', { class: 'row-main' }, h('strong', { text: t(`issue.${issue.code}`, { detail: issue.detail }) }), h('span', { class: 'muted', text: issue.field })),
-      button('validate.go', () => { if (place.fold) openFolds.add(place.fold); run('rail.set', place.rail); }, { kind: 'ghost', params: { section: t(`rail.${place.rail}`) } }));
+      button('validate.go', () => { if (place.fold) state.folds.add(place.fold); run('rail.set', place.rail); }, { kind: 'ghost', params: { section: t(`rail.${place.rail}`) } }));
   }));
   return [
     h('h2', { class: 'panel-title', id: 'panel-title', text: t('rail.validate') }),
@@ -680,8 +764,8 @@ function filesTab() {
   ];
 }
 
-const PANELS = { library: () => libraryTab(libraryExtras), wear: wearTab, motion: () => motionTab(poseAdvanced), face: faceTab, files: filesTab, validate: validatePanel };
-const NEEDS_ASSET = ['files', 'validate'];
+const PANELS = { library: () => libraryTab(() => [recipeFold(), libraryExtras()]), wear: wearTab, motion: () => motionTab(poseAdvanced), face: faceTab, shape: shapePanel, files: filesTab, validate: validatePanel };
+const NEEDS_ASSET = ['shape', 'files', 'validate'];
 
 export function renderPanel() {
   if (state.mode !== 'assets') return;

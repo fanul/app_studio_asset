@@ -16,7 +16,7 @@ import { initViewport, viewportActions, captureReference } from './viewport.js';
 import { prefs, setPref } from './prefs.js';
 import { play } from './sound.js';
 
-const RAIL = [['library', 'library'], ['wear', 'shirt'], ['motion', 'pose'], ['face', 'face'], ['files', 'files'], ['validate', 'validate']];
+const RAIL = [['library', 'library'], ['wear', 'shirt'], ['motion', 'pose'], ['face', 'face'], ['shape', 'components'], ['files', 'files'], ['validate', 'validate']];
 const FIGURE_RAILS = ['wear', 'motion', 'face'];
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
 
@@ -32,7 +32,8 @@ async function guarded(work) {
 /** The tabs that apply to the open asset: only a character has clothes, poses and a face. */
 function rails() {
   const figure = !state.asset || state.asset.type === 'character';
-  return RAIL.filter(([key]) => figure || !FIGURE_RAILS.includes(key));
+  // A character is dressed and posed; anything else is shaped piece by piece.
+  return RAIL.filter(([key]) => (figure ? key !== 'shape' : !FIGURE_RAILS.includes(key)));
 }
 
 function renderRail() {
@@ -116,7 +117,7 @@ function reportBlocked(error) {
 function registerActions() {
   const opened = () => {
     setPref('lastAsset', state.asset?.id || '');
-    if (!rails().some(([key]) => key === state.rail)) state.rail = 'files';
+    if (!rails().some(([key]) => key === state.rail)) state.rail = state.asset?.type === 'character' ? 'wear' : 'shape';
     emit('rail');
     emit('assets');
   };
@@ -154,9 +155,13 @@ function registerActions() {
       opened();
       emit('view');
     }),
-    'asset.create': (payload) => guarded(async () => {
+    'asset.create': async (payload) => {
+      const saved = await guarded(async () => { await assetDoc.flush(); return api.post('/assets', payload); });
+      if (saved) await run('asset.adopt', saved);
+    },
+    // Opens an asset the server just created (from a template, a blank or a recipe).
+    'asset.adopt': (saved) => guarded(async () => {
       await assetDoc.flush();
-      const saved = await api.post('/assets', payload);
       await refreshLibrary();
       await openAsset(saved.asset.id);
       opened();

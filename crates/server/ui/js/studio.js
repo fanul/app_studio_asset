@@ -3,7 +3,7 @@
 // Nothing here knows about panels or the API; it is handed a look and a style.
 
 import * as THREE from '../vendor/three/three.module.js';
-import { buildFigure, poseOf, mixPose, movePose } from './figure.js';
+import { buildFigure, buildModel, poseOf, mixPose, movePose } from './figure.js';
 
 const DEG = Math.PI / 180;
 const FOV = 26;
@@ -32,7 +32,13 @@ function place(camera, [x, y, z], distance, azimuth, elevation) {
   camera.lookAt(x, y, z);
 }
 
-const lookKey = (look) => JSON.stringify(look);
+/** Where to look and from how far so that a model of these bounds fills `fill` of the view. */
+function frameOf(bounds, aspect, fill) {
+  const size = bounds.getSize(new THREE.Vector3());
+  const centre = bounds.getCenter(new THREE.Vector3());
+  const reach = Math.max(size.y, Math.max(size.x, size.z) / Math.max(0.5, aspect));
+  return { target: [0, centre.y, 0], distance: Math.max(2, reach / (2 * Math.tan((FOV * DEG) / 2)) / fill) };
+}
 
 export class Stage3D {
   /** `host` is the element the canvas fills. Throws when WebGL is not available. */
@@ -60,6 +66,10 @@ export class Stage3D {
     this.style = { shape: '3d', material: 'cloth', outline: 'sticker', quality: 'auto' };
     this.figures = [];
     this.look = null;
+    this.model = null;
+    this.held = [];
+    this.kind = 'figure';
+    this.base = BODY;
     this.poseId = null;
     this.builtKey = '';
     this.view = { azimuth: 0, elevation: 6, distance: BODY.distance, target: [...BODY.target] };
@@ -103,7 +113,7 @@ export class Stage3D {
     canvas.addEventListener('wheel', (event) => {
       event.preventDefault();
       this.goal = null;
-      this.view.distance = Math.max(2.4, Math.min(13, this.view.distance * Math.exp(event.deltaY * 0.0012)));
+      this.view.distance = Math.max(1.6, Math.min(24, this.view.distance * Math.exp(event.deltaY * 0.0012)));
       this.invalidate();
     }, { passive: false });
   }
@@ -114,7 +124,7 @@ export class Stage3D {
     this.onAngle(null);
     this.view.azimuth += dAzimuth;
     this.view.elevation = Math.max(-80, Math.min(80, this.view.elevation + dElevation));
-    this.view.distance = Math.max(2.4, Math.min(13, this.view.distance * zoom));
+    this.view.distance = Math.max(1.6, Math.min(24, this.view.distance * zoom));
     this.invalidate();
   }
 
@@ -145,21 +155,34 @@ export class Stage3D {
     if (reshape) this.setAngle(this.angle || 'front', true);
   }
 
-  /** Shows `look` (null clears the stage). The pose eases to its new value. */
-  setLook(look, catalog) {
+  /**
+   * Shows a subject: `{ look, held }` for a character (held = item models it carries),
+   * `{ model }` for anything else, or null to clear the stage. A pose eases to its new value.
+   */
+  setSubject(subject, catalog) {
     this.catalog = catalog;
+    const look = subject?.look || null;
     // The look object is edited in place, so what was shown is remembered by value.
     const shown = this.poseId;
     this.look = look;
+    this.held = subject?.held || [];
+    this.model = subject?.model || null;
     this.poseId = look ? look.pose : null;
-    if (!look) { this.clear(); this.builtKey = ''; this.invalidate(); return; }
-    if (shown !== look.pose) {
+    if (!look && !this.model) { this.clear(); this.builtKey = ''; this.invalidate(); return; }
+    if (look && shown !== look.pose) {
       this.poseFrom = this.pose;
       this.poseTo = poseOf(look.pose);
       this.poseT = shown && !reducedMotion() ? 0 : 1;
     }
-    const key = lookKey({ ...look, pose: '', motion: '' });
-    if (key !== this.builtKey) { this.builtKey = key; this.rebuild(); }
+    const key = JSON.stringify(look ? [{ ...look, pose: '', motion: '' }, this.held] : this.model);
+    if (key !== this.builtKey) {
+      const kind = look ? 'figure' : 'model';
+      const reframe = this.kind !== kind || kind === 'model';
+      this.kind = kind;
+      this.builtKey = key;
+      this.rebuild();
+      if (reframe) this.setAngle(this.angle || 'front', true);
+    }
     this.invalidate();
   }
 
@@ -171,10 +194,22 @@ export class Stage3D {
 
   rebuild() {
     this.clear();
-    if (!this.look || !this.catalog) return;
     const { shape, material, outline } = this.style;
-    const solid = () => buildFigure(this.look, this.catalog, { material, outline });
-    const paper = () => { const figure = buildFigure(this.look, this.catalog, { material: 'paper', outline: 'sticker' }); figure.root.scale.z = 0.03; return figure; };
+    this.base = BODY;
+    this.pedestal.scale.set(1, 1, 1);
+    if (this.model) {
+      const built = buildModel(this.model, { material, outline });
+      const size = built.bounds.getSize(new THREE.Vector3());
+      this.base = frameOf(built.bounds, this.camera.aspect, 0.5);
+      this.scene.add(built.root);
+      this.figures = [built];
+      this.pedestal.scale.set(Math.max(1, size.x / 1.7), 1, Math.max(1, size.z / 1.7));
+      this.invalidate();
+      return;
+    }
+    if (!this.look || !this.catalog) return;
+    const solid = () => buildFigure(this.look, this.catalog, { material, outline, held: this.held });
+    const paper = () => { const figure = buildFigure(this.look, this.catalog, { material: 'paper', outline: 'sticker', held: this.held }); figure.root.scale.z = 0.03; return figure; };
     const figures = shape === 'paper' ? [paper()] : shape === 'both' ? [paper(), solid()] : [solid()];
     const spread = figures.length > 1 ? 0.78 : 0;
     figures.forEach((figure, index) => {
@@ -194,8 +229,11 @@ export class Stage3D {
   /** Moves the camera to a named view. */
   setAngle(name, instant = false) {
     const [azimuth, elevation] = ANGLES[name] || ANGLES.front;
-    const base = name === 'face' ? FACE : BODY;
-    const wide = this.style.shape === 'both';
+    const figure = this.kind !== 'model';
+    const whole = this.base || BODY;
+    // A model has no face to close in on; "face" simply moves nearer.
+    const base = name === 'face' ? (figure ? FACE : { target: whole.target, distance: whole.distance * 0.62 }) : whole;
+    const wide = figure && this.style.shape === 'both';
     const target = name === 'face' && wide ? [0.78, FACE.target[1], 0] : base.target;
     const distance = base.distance * (wide && name !== 'face' ? 1.24 : 1);
     this.angle = name;
@@ -294,15 +332,33 @@ function workbench() {
   return bench;
 }
 
-/** Draws one picture of `look` onto a 2D canvas of the given size. */
-function renderTo(target, look, catalog, { frame = 'body', ghost = false, pose = null, azimuth = null, elevation = null } = {}) {
+/** Draws one picture of a subject (`{ look, held }` or `{ model }`) onto a 2D canvas. */
+function renderTo(target, subject, catalog, { frame = 'body', ghost = false, pose = null, azimuth = null, elevation = null, sprite = false } = {}) {
   const { renderer, scene, camera } = workbench();
-  const spec = FRAMES[frame] || FRAMES.body;
   renderer.setSize(target.width, target.height, false);
   camera.aspect = target.width / target.height;
   camera.updateProjectionMatrix();
-  const figure = buildFigure(look, catalog, { material: 'cloth', outline: 'none', ghost });
-  figure.pose(poseOf(pose || look.pose || 'idle'));
+  let figure;
+  let spec = FRAMES[frame] || FRAMES.body;
+  if (subject.model) {
+    figure = buildModel(subject.model);
+    spec = { ...frameOf(figure.bounds, camera.aspect, 0.74), azimuth: 28, elevation: 12 };
+  } else {
+    figure = buildFigure(subject.look, catalog, { material: 'cloth', outline: 'none', ghost, held: subject.held });
+    figure.pose(poseOf(pose || subject.look.pose || 'idle'));
+  }
+  if (sprite) {
+    // A Stage sprite is a square the asset fills: a figure stands on its lower edge, a
+    // model sits in the middle. That is the box the Stage's footprint expects.
+    const span = 2 * Math.tan((FOV * DEG) / 2);
+    if (subject.model) {
+      const size = figure.bounds.getSize(new THREE.Vector3());
+      const centre = figure.bounds.getCenter(new THREE.Vector3());
+      spec = { target: [centre.x, centre.y, centre.z], distance: (Math.max(size.x, size.y) * 1.02) / span, azimuth: 0, elevation: 0 };
+    } else {
+      spec = { target: [0, 1.15, 0], distance: 2.3 / span, azimuth: 0, elevation: 0 };
+    }
+  }
   scene.add(figure.root);
   place(camera, spec.target, spec.distance, azimuth ?? spec.azimuth, elevation ?? spec.elevation);
   renderer.render(scene, camera);
@@ -327,7 +383,7 @@ function drain() {
     if (!image) {
       image = document.createElement('canvas');
       image.width = image.height = THUMB;
-      try { renderTo(image, job.look, job.catalog, job.options); } catch (error) { console.error(error); continue; }
+      try { renderTo(image, job.subject, job.catalog, job.options); } catch (error) { console.error(error); continue; }
       cache.set(job.key, image);
       if (cache.size > 400) cache.delete(cache.keys().next().value);
     }
@@ -346,25 +402,56 @@ function schedule() {
  * next frames; work is spread out so a grid of sixty parts does not freeze the page.
  */
 export function thumbnail(look, catalog, options = {}) {
+  return subjectThumbnail({ look, held: options.held }, catalog, options);
+}
+
+/** The same for an asset's 3D shape recipe. */
+export const modelThumbnail = (model) => subjectThumbnail({ model }, null, {});
+
+function subjectThumbnail(subject, catalog, options) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = THUMB;
   canvas.className = 'thumb-canvas';
   canvas.setAttribute('aria-hidden', 'true');
-  const key = JSON.stringify([look, options]);
+  const key = JSON.stringify([subject, options]);
   const ready = cache.get(key);
   if (ready) canvas.getContext('2d').drawImage(ready, 0, 0);
-  else { queue.push({ key, look, catalog, options, canvas }); schedule(); }
+  else { queue.push({ key, subject, catalog, options, canvas }); schedule(); }
   return canvas;
 }
 
-/** PNG reference views of a look, for the asset's reference images and thumbnail. */
-export async function captureViews(look, catalog, views, size = 768) {
+/**
+ * A picture of a subject as an image address, for the Stage's SVG sprites. Cached per
+ * subject, pose and direction; the cache is bounded and old addresses are released.
+ */
+const sprites = new Map();
+export function spriteUrl(subject, catalog, { pose = null, azimuth = 0, size = 384 } = {}) {
+  const key = JSON.stringify([subject, pose, azimuth]);
+  const known = sprites.get(key);
+  if (known) return known;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  try { renderTo(canvas, subject, catalog, { pose, azimuth, sprite: true }); } catch (error) { console.error(error); return ''; }
+  // A short blob address instead of a long data URL: the Stage sets it on every redraw.
+  const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), (char) => char.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+  if (sprites.size > 160) {
+    const [oldest, address] = sprites.entries().next().value;
+    URL.revokeObjectURL(address);
+    sprites.delete(oldest);
+  }
+  sprites.set(key, url);
+  return url;
+}
+
+/** PNG reference views of a subject, for the asset's reference images and thumbnail. */
+export async function captureViews(subject, catalog, views, size = 768) {
   const shots = [];
   for (const view of views) {
     const [azimuth, elevation] = ANGLES[view] || ANGLES.front;
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
-    renderTo(canvas, look, catalog, { frame: 'body', azimuth, elevation });
+    renderTo(canvas, subject, catalog, { frame: 'body', azimuth, elevation });
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (blob) shots.push({ view, blob });
   }
