@@ -847,3 +847,110 @@ async fn a_recipe_creates_a_draft_and_a_wrong_one_creates_nothing() {
     );
     assert!(application::recipes::prompt("x", "spaceship").is_err());
 }
+
+/// A model that answers from a script, and counts how often it was asked.
+struct Scripted {
+    answers: std::sync::Mutex<Vec<Result<String, String>>>,
+    prompts: std::sync::Mutex<Vec<String>>,
+}
+
+impl Scripted {
+    fn new(answers: Vec<Result<&str, &str>>) -> Self {
+        let answers = answers
+            .into_iter()
+            .rev()
+            .map(|answer| answer.map(str::to_string).map_err(str::to_string))
+            .collect();
+        Self {
+            answers: std::sync::Mutex::new(answers),
+            prompts: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl application::ports::TextModel for Scripted {
+    fn name(&self) -> &str {
+        "scripted-model"
+    }
+
+    async fn complete(&self, prompt: &str) -> application::ports::PortResult<String> {
+        self.prompts.lock().unwrap().push(prompt.to_string());
+        match self.answers.lock().unwrap().pop() {
+            Some(Ok(answer)) => Ok(answer),
+            Some(Err(message)) => Err(application::ports::PortError::Provider(message)),
+            None => Ok("I have nothing more to say.".to_string()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_model_writes_an_asset_and_is_corrected_when_it_is_wrong() {
+    let dir = temp_dir("model");
+    let studio = open(&dir).await;
+    let wrong = r#"Here you go: {"type":"item","name":"Pesumo","author":"someone-else","look":{"build":40,"wear":{"hat":{"part":"kabuto"}}}}"#;
+    let right = r#"```json
+{"type":"character","name":"Pesumo tentara","look":{"build":46,"hair":{"part":"hair-topknot"},"wear":{"top":{"part":"field-shirt"},"bottom":{"part":"cargo"}}}}
+```"#;
+
+    // First answer names a part that does not exist; the model is told so and corrects it.
+    let model = Scripted::new(vec![Ok(wrong), Ok(right)]);
+    let written = studio
+        .create_with_model(&ctx(), &model, "pesumo dengan baju tentara", "character")
+        .await
+        .unwrap();
+    assert_eq!(
+        (written.attempts, written.model.as_str()),
+        (2, "scripted-model")
+    );
+    let asset = &written.saved.asset;
+    // The asked-for type and the answering model win over what the model claimed.
+    assert_eq!(
+        (asset.asset_type, asset.author.as_str()),
+        (AssetType::Character, "scripted-model")
+    );
+    assert_eq!(asset.prompt_history[0].prompt, "pesumo dengan baju tentara");
+    let prompts = model.prompts.lock().unwrap().clone();
+    assert!(
+        prompts[0].contains("Request: pesumo dengan baju tentara")
+            && !prompts[0].contains("Your previous answer")
+    );
+    assert!(prompts[1].contains("Your previous answer"));
+    assert!(prompts[1].contains("- look.wear.hat: look_part_unknown (kabuto)"));
+    assert_eq!(
+        studio.list(&Filter::default(), false).await.unwrap().len(),
+        1
+    );
+
+    // A model that never produces a recipe is stopped after three tries; nothing is stored.
+    let stubborn = Scripted::new(vec![Ok("no"), Ok("still no"), Ok("{ broken"), Ok(right)]);
+    let Err(AppError::Validation(issues)) = studio
+        .create_with_model(&ctx(), &stubborn, "apa saja", "character")
+        .await
+    else {
+        panic!("three unreadable answers must end in an error");
+    };
+    assert_eq!(issues[0].code, "recipe_not_json");
+    assert_eq!(stubborn.prompts.lock().unwrap().len(), 3);
+    assert_eq!(
+        studio.list(&Filter::default(), false).await.unwrap().len(),
+        1
+    );
+
+    // The service's own failure reaches the caller as it is, and an empty brief asks nobody.
+    let down = Scripted::new(vec![Err("Model ini sedang tidak tersedia.")]);
+    let Err(AppError::Provider(message)) = studio
+        .create_with_model(&ctx(), &down, "kurir", "character")
+        .await
+    else {
+        panic!("a provider failure must surface");
+    };
+    assert_eq!(message, "Model ini sedang tidak tersedia.");
+    let idle = Scripted::new(vec![Ok(right)]);
+    assert!(
+        studio
+            .create_with_model(&ctx(), &idle, "  ", "character")
+            .await
+            .is_err()
+    );
+    assert!(idle.prompts.lock().unwrap().is_empty());
+}

@@ -1,12 +1,34 @@
 # Adding assets with a language model
 
-Asset Studio does not call a language model itself. It gives one the catalogue as
-text and takes a **recipe** back. That works with any model, needs no API key, and
-keeps the model's answer on the same footing as any other input: it is validated
-before an asset exists.
+A language model never gets access to the library. It is given the catalogue as
+text and answers with a **recipe**, which is validated like any other input before
+an asset exists. That holds whether the studio asks a connected model itself or you
+carry the prompt to a model by hand.
 
 Use this when "Make from words" does not know a word. "Pesumo dengan baju tentara"
 is in the word list; "astronot di bulan" is not, and goes through a recipe.
+
+## Two ways to ask
+
+**Connected.** Give the studio a service that speaks the OpenAI chat-completions
+protocol (Library > Ask a language model: base URL, API key, model) and it runs the
+loop below by itself: `POST /api/v1/llm/recipes` with `{ "brief": "...", "type":
+"character" }`. A rejected answer goes back to the model with the fields to fix, up
+to three tries. With "ask by itself" on, Make from words does this whenever it
+knows no word.
+
+- The key is stored in `llm.json` in the data folder, readable by its owner only.
+  It is never returned by the API, never logged and never put in a URL. The
+  environment variables `ASSET_STUDIO_LLM_BASE_URL`, `ASSET_STUDIO_LLM_API_KEY` and
+  `ASSET_STUDIO_LLM_MODEL` take its place when set.
+- The base URL must be `https`, or `http://localhost` for a model on the same machine.
+- Only the brief and the catalogue prompt are sent to the service.
+- `GET /api/v1/llm/models` lists what the service offers; the UI shows it as a
+  searchable dropdown. When a model is out of quota the service's own message is
+  shown, so another model can be picked.
+
+**By hand.** Without a connection, or with a model the studio cannot reach, carry
+the prompt over and the answer back yourself. This is the loop underneath both ways.
 
 ## The loop
 

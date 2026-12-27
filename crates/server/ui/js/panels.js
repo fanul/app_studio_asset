@@ -149,30 +149,127 @@ function fold(titleKey, children, { id = titleKey, params } = {}) {
   return details;
 }
 
-/** The recipe door: ask any language model for a recipe, then paste its answer here. */
+/**
+ * A dropdown you can type in. `options` are `{ value, hint }`; typing filters them by
+ * every word typed, arrow keys move, Enter picks, Escape puts the old value back.
+ */
+function combobox({ id, label, options, value, placeholder, emptyText, onPick }) {
+  const listId = uid('combo');
+  let current = value || '';
+  let shown = [];
+  let active = -1;
+  const input = h('input', { id, type: 'text', role: 'combobox', class: 'combo-input', value: current, placeholder, autocomplete: 'off', spellcheck: 'false', 'aria-expanded': 'false', 'aria-controls': listId, 'aria-autocomplete': 'list' });
+  const list = h('ul', { class: 'combo-list', id: listId, role: 'listbox', 'aria-label': label, hidden: true });
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); };
+  const mark = () => {
+    [...list.children].forEach((item, index) => item.setAttribute('aria-selected', String(index === active)));
+    const item = shown.length ? list.children[active] : null;
+    if (item) { input.setAttribute('aria-activedescendant', item.id); item.scrollIntoView({ block: 'nearest' }); }
+  };
+  const pick = (option) => { current = option.value; input.value = current; close(); onPick(current); };
+  const open = (filtering) => {
+    const terms = filtering ? input.value.toLowerCase().split(/\s+/).filter(Boolean) : [];
+    shown = options.filter((option) => terms.every((term) => `${option.value} ${option.hint || ''}`.toLowerCase().includes(term)));
+    active = filtering ? 0 : Math.max(0, shown.findIndex((option) => option.value === current));
+    list.replaceChildren(...(shown.length
+      ? shown.map((option, index) => h('li', { class: 'combo-option', role: 'option', id: `${listId}-${index}`, 'aria-selected': 'false', onPointerdown: (event) => { event.preventDefault(); pick(option); } },
+        h('span', { class: 'combo-value', text: option.value }), option.hint ? h('span', { class: 'combo-hint', text: option.hint }) : null))
+      : [h('li', { class: 'combo-empty', text: emptyText })]));
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    mark();
+  };
+  input.addEventListener('focus', () => { input.select(); open(false); });
+  input.addEventListener('input', () => open(true));
+  input.addEventListener('blur', () => { close(); input.value = current; });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.hidden) { open(false); return; }
+      if (shown.length) { active = (active + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length; mark(); }
+    } else if (event.key === 'Enter' && !list.hidden && shown[active]) {
+      event.preventDefault();
+      pick(shown[active]);
+    } else if (event.key === 'Escape' && !list.hidden) {
+      event.stopPropagation();
+      close();
+      input.value = current;
+    }
+  });
+  const toggle = h('button', { class: 'btn btn-icon btn-ghost combo-toggle', type: 'button', tabindex: '-1', 'aria-label': label, title: label, onPointerdown: (event) => { event.preventDefault(); if (list.hidden) input.focus(); else input.blur(); } }, icon('chevron', 18));
+  return h('div', { class: 'combo' }, input, toggle, list);
+}
+
+const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
+const tokens = (count) => (count >= 1e6 ? `${Math.round(count / 1e5) / 10}M` : `${Math.round(count / 1000)}K`);
+
+/** Where the language model lives: base URL, key and model. The key is write-only. */
+function connectionFields(status) {
+  const base = h('input', { type: 'url', value: status?.base_url || '', placeholder: 'https://api.example.com/v1', autocomplete: 'off', spellcheck: 'false' });
+  const key = h('input', { type: 'password', value: '', placeholder: t(status?.key_set ? 'llm.key_saved' : 'llm.key_placeholder'), autocomplete: 'off', spellcheck: 'false' });
+  return [
+    wrap(t('llm.base_url'), base, { hint: t('llm.base_url_hint') }),
+    wrap(t('llm.api_key'), key, { hint: t('llm.key_hint') }),
+    // An empty key field means "keep the stored key": only a typed key is sent.
+    button('llm.save', () => run('llm.set', { base_url: base.value, ...(key.value ? { api_key: key.value } : {}) }), { iconName: 'check' }),
+  ];
+}
+
+function connection() {
+  const llm = state.llm;
+  const status = llm.status;
+  if (!status?.ready) return group('llm.title', [h('p', { class: 'hint', text: t('llm.not_ready') }), connectionFields(status)]);
+  if (llm.modelsState === 'idle') run('llm.models');
+  const options = llm.models.map((model) => ({ value: model.id, hint: [model.owner, model.context ? t('llm.context', { size: tokens(model.context) }) : ''].filter(Boolean).join(' · ') }));
+  const autoId = uid('auto');
+  const modelId = uid('model');
+  return group('llm.title', [
+    h('p', { class: 'hint', text: t('llm.connected', { host: hostOf(status.base_url), count: llm.models.length }) }),
+    h('div', { class: 'field' },
+      h('label', { for: modelId, text: t('llm.model') }),
+      combobox({ id: modelId, label: t('llm.model'), options, value: status.model, placeholder: t('llm.model_placeholder'), emptyText: t(llm.modelsState === 'loading' ? 'llm.models_loading' : 'llm.no_models'), onPick: (model) => run('llm.set', { model }) }),
+      h('p', { class: 'hint', text: t('llm.model_hint') })),
+    llm.modelsState === 'error' ? h('p', { class: 'field-issue is-error' }, icon('error', 16), h('span', { text: llm.modelsError }), button('common.retry', () => run('llm.models'), { kind: 'ghost' })) : null,
+    h('div', { class: 'choice' }, h('input', { type: 'checkbox', id: autoId, checked: status.auto, onChange: (event) => run('llm.set', { auto: event.target.checked }) }), h('label', { for: autoId, text: t('llm.auto') })),
+    fold('llm.change', connectionFields(status)),
+  ]);
+}
+
+/** The recipe door: a connected model writes the recipe, or any model does by copy and paste. */
 function recipeFold() {
   const draft = state.recipe;
+  const llm = state.llm;
+  const ready = !!llm.status?.ready;
   const types = state.meta.asset_types.map((entry) => ({ value: entry.type, label: t(`type.${entry.type}`) }));
   const brief = h('textarea', { id: 'recipe-brief', rows: 2, maxlength: 600, value: draft.brief, placeholder: t('recipe.brief_placeholder'), onInput: () => { draft.brief = brief.value; } });
   const answer = h('textarea', { rows: 5, class: 'mono', spellcheck: 'false', value: draft.answer, placeholder: t('recipe.answer_placeholder'), onInput: () => { draft.answer = answer.value; } });
   if (draft.error) answer.setAttribute('aria-invalid', 'true');
-  return fold('recipe.title', [
-    h('p', { class: 'hint', text: t('recipe.hint') }),
+  const needBrief = () => { if (draft.brief.trim()) return false; brief.setAttribute('aria-invalid', 'true'); brief.focus(); return true; };
+  const manual = [
     h('ol', { class: 'steps' },
       h('li', {},
-        wrap(t('recipe.brief'), brief),
-        wrap(t('field.type'), selectControl(types, draft.type, (value) => { draft.type = value; })),
-        button('recipe.copy_prompt', () => { if (!draft.brief.trim()) { brief.setAttribute('aria-invalid', 'true'); brief.focus(); return; } run('recipe.prompt'); }, { iconName: 'copy' }),
+        button('recipe.copy_prompt', () => { if (!needBrief()) run('recipe.prompt'); }, { iconName: 'copy' }),
         draft.prompt ? h('details', {}, h('summary', { class: 'hint', text: t('recipe.show_prompt') }), h('textarea', { rows: 6, class: 'mono', readonly: true, value: draft.prompt, 'aria-label': t('recipe.show_prompt') })) : null),
       h('li', {}, h('p', { text: t('recipe.step_model') })),
       h('li', {},
         wrap(t('recipe.answer'), answer),
         draft.error ? h('p', { class: 'field-issue is-error' }, icon('error', 16), h('span', { text: draft.error })) : null,
-        draft.issues.length ? [
-          h('ul', { class: 'issues' }, draft.issues.map((issue) => h('li', { class: 'issue is-error' }, icon('error', 18), h('span', { class: 'row-main' }, h('strong', { text: t(`issue.${issue.code}`, { detail: issue.detail }) }), h('span', { class: 'muted', text: issue.field }))))),
-          button('recipe.copy_issues', () => run('recipe.copy_issues'), { kind: 'ghost', iconName: 'copy' }),
-        ] : null,
-        button('recipe.create', () => run('recipe.create'), { kind: 'primary', iconName: 'plus' }))),
+        button('recipe.create', () => run('recipe.create'), { kind: ready ? 'secondary' : 'primary', iconName: 'plus' }))),
+  ];
+  return fold('recipe.title', [
+    h('p', { class: 'hint', text: t(ready ? 'llm.hint' : 'recipe.hint') }),
+    connection(),
+    group('recipe.request', [
+      wrap(t('recipe.brief'), brief),
+      wrap(t('field.type'), selectControl(types, draft.type, (value) => { draft.type = value; })),
+      ready ? button(llm.busy ? 'llm.asking_short' : 'llm.create', () => { if (!needBrief()) run('llm.create', { brief: draft.brief, type: draft.type }); }, { kind: 'primary', iconName: 'generate', disabled: llm.busy, params: { model: llm.status.model || t('llm.no_model') } }) : null,
+      h('p', { class: 'llm-note', role: 'status', 'aria-busy': String(llm.busy) }, llm.note ? h('span', { text: llm.note }) : null),
+      draft.issues.length ? [
+        h('ul', { class: 'issues' }, draft.issues.map((issue) => h('li', { class: 'issue is-error' }, icon('error', 18), h('span', { class: 'row-main' }, h('strong', { text: t(`issue.${issue.code}`, { detail: issue.detail }) }), h('span', { class: 'muted', text: issue.field }))))),
+        button('recipe.copy_issues', () => run('recipe.copy_issues'), { kind: 'ghost', iconName: 'copy' }),
+      ] : null,
+    ]),
+    ready ? fold('recipe.manual', manual) : group('recipe.manual', manual),
     state.asset ? button('recipe.copy_asset', () => run('recipe.copy_asset'), { kind: 'ghost', iconName: 'copy', params: { name: state.asset.name } }) : null,
   ]);
 }

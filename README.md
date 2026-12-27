@@ -38,6 +38,7 @@ How each part is drawn lives in `crates/server/ui/js/figure.js`, keyed by the pa
 | `ASSET_STUDIO_DATA_DIR` | `data` | Database, media, exports, imports |
 | `ASSET_STUDIO_UI_DIR` | unset | Serve the UI from this folder instead of the embedded copy (UI development) |
 | `ASSET_STUDIO_LOG` | unset | `json` for one JSON log object per line |
+| `ASSET_STUDIO_LLM_BASE_URL`, `ASSET_STUDIO_LLM_API_KEY`, `ASSET_STUDIO_LLM_MODEL` | unset | Language model connection; each wins over `data/llm.json` |
 | `RUST_LOG` | `info` | Log filter |
 
 `GET /health` reports liveness, `GET /ready` reports that storage answers.
@@ -63,7 +64,7 @@ A modular monolith in four crates. Dependencies point one way:
 |---|---|
 | `crates/domain` | The manifest model and every rule: assets and tags, characters, items, relations, the wardrobe (part catalogue, make-from-words, seeded looks), generation (locks, scope, prompt composition), validation, versioning, export templates, and the stage with its fixed-tick simulator. No I/O. |
 | `crates/application` | Use cases (`Studio`), the two ports (`Store`, `Files`), the audit trail, and the deterministic mock AI provider. One `Store::commit` per use case. |
-| `crates/infrastructure` | SQLite store (SQLx, tracked migrations) and filesystem storage (content-addressed media, atomic package writes). |
+| `crates/infrastructure` | SQLite store (SQLx, tracked migrations), filesystem storage (content-addressed media, atomic package writes) and the language model gateway (settings file, OpenAI-compatible client). |
 | `crates/server` | Axum HTTP API (`/api/v1`), request context and typed errors, and the embedded UI in `crates/server/ui` (plain HTML, CSS and ES modules, with three.js for the figure; Indonesian and English). |
 
 `crates/domain/src/manifest.rs` and `crates/domain/src/stage.rs` are shipped verbatim
@@ -80,9 +81,12 @@ such props as templates.
 
 ## Language models
 
-When "Make from words" does not know a word, any language model can write the
-asset as a recipe from a prompt the studio hands out; the studio validates the
-answer and reports what to fix. See [docs/llm-recipes.md](docs/llm-recipes.md).
+When "Make from words" does not know a word, a language model can write the asset
+as a recipe from a prompt the studio hands out; the studio validates the answer and
+sends back what to fix. Connect an OpenAI-compatible service in the Library (base
+URL, API key, model from a searchable list) and this happens by itself, or carry
+the prompt to any model by hand. The key stays in `data/llm.json`, outside the
+repository. See [docs/llm-recipes.md](docs/llm-recipes.md).
 
 ## Import
 

@@ -855,7 +855,8 @@ function buildHat(kit, rig, [main, accent = main], params) {
       return true;
     case 'bucket': {
       kit.add(head, dome(0.427, 1.22), c);
-      const brim = new THREE.LatheGeometry([[0.39, 0.15], [0.57, 0.0], [0.56, -0.012], [0.385, 0.132]].map(([r, y]) => new THREE.Vector2(r, y)), 36);
+      // The brim stops above the eyes: a hat must never hide the face it sits on.
+      const brim = new THREE.LatheGeometry([[0.39, 0.17], [0.56, 0.085], [0.552, 0.072], [0.385, 0.152]].map(([r, y]) => new THREE.Vector2(r, y)), 36);
       kit.add(head, brim, kit.mat(main, { side: THREE.DoubleSide }), { p: [0, HEAD.y, 0] });
       kit.add(head, headPatch(0.433, { top: 1.08, bottom: 1.2 }), a, { hull: false });
       return true;

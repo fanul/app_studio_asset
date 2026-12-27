@@ -24,6 +24,8 @@ export const state = {
   compose: { text: '', result: '', missed: false },
   recipe: { brief: '', type: 'character', prompt: '', answer: '', issues: [], error: '' },
   folds: new Set(), // ids of the open collapsible sections
+  // the connected language model: status never holds the key
+  llm: { status: null, models: [], modelsState: 'idle', modelsError: '', busy: false, done: false, note: '' },
   // library
   assets: [],
   catalog: [], // every live asset, unfiltered: pickers, relations and the stage read this

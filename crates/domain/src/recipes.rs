@@ -341,6 +341,48 @@ pub fn prompt(brief: &str, asset_type: AssetType) -> String {
     out
 }
 
+/// Largest answer `parse` reads; a recipe is a few kilobytes.
+pub const MAX_ANSWER_BYTES: usize = 200_000;
+
+/// Finds the recipe in a model's answer. Models wrap JSON in prose and code fences
+/// however they are asked not to, so the object is taken from the first `{` to the
+/// last `}` and everything around it is ignored.
+pub fn parse(answer: &str) -> Option<Recipe> {
+    if answer.len() > MAX_ANSWER_BYTES {
+        return None;
+    }
+    let from = answer.find('{')?;
+    let to = answer.rfind('}')?;
+    serde_json::from_str(answer.get(from..=to)?).ok()
+}
+
+/// The follow-up for a rejected answer: the original prompt, what the model said, and
+/// what was wrong with it, field by field. An unreadable answer has no issues to list.
+pub fn correction(prompt: &str, answer: &str, issues: &[Issue]) -> String {
+    let mut out = String::from(prompt);
+    let said: String = answer.chars().take(6000).collect();
+    let _ = write!(
+        out,
+        "\nYour previous answer was:\n{said}\n\nIt was rejected"
+    );
+    if issues.is_empty() {
+        out.push_str(" because it did not contain one valid JSON object.\n");
+    } else {
+        out.push_str(" for these reasons:\n");
+        for issue in issues {
+            let _ = write!(out, "- {}: {}", issue.field, issue.code);
+            if !issue.detail.is_empty() {
+                let _ = write!(out, " ({})", issue.detail);
+            }
+            out.push('\n');
+        }
+    }
+    out.push_str(
+        "Answer again with the complete corrected recipe: one JSON object and nothing else.\n",
+    );
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -488,6 +530,28 @@ mod tests {
             gate.iter()
                 .all(|issue| !issue.code.starts_with("item_") && !issue.code.starts_with("model_")),
             "{gate:?}"
+        );
+    }
+
+    #[test]
+    fn answers_are_read_whatever_surrounds_the_json() {
+        let json = serde_json::to_string(&sumo_soldier()).unwrap();
+        assert_eq!(parse(&json), Some(sumo_soldier()));
+        let chatty = format!("Sure! Here is the recipe:\n```json\n{json}\n```\nLet me know.");
+        assert_eq!(parse(&chatty), Some(sumo_soldier()));
+        assert_eq!(parse("I cannot help with that."), None);
+        assert_eq!(parse("{ not json }"), None);
+        assert_eq!(parse(&"{".repeat(MAX_ANSWER_BYTES + 1)), None);
+
+        let issues = [issue("look_part_unknown", "look.wear.hat", "kabuto")];
+        let follow_up = correction("PROMPT\n", "old answer", &issues);
+        assert!(follow_up.starts_with("PROMPT\n"));
+        assert!(
+            follow_up.contains("old answer")
+                && follow_up.contains("- look.wear.hat: look_part_unknown (kabuto)")
+        );
+        assert!(
+            correction("P", "gibberish", &[]).contains("did not contain one valid JSON object")
         );
     }
 

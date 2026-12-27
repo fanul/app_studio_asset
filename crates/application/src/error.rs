@@ -25,6 +25,9 @@ pub enum AppError {
     Export(#[from] ExportError),
     #[error(transparent)]
     Stage(#[from] StageError),
+    /// The language model service failed; the message is the service's own.
+    #[error("{0}")]
+    Provider(String),
     #[error(transparent)]
     Port(PortError),
 }
@@ -34,6 +37,7 @@ impl From<PortError> for AppError {
         match error {
             PortError::NotFound(what) => AppError::NotFound(what),
             PortError::Rejected(reason) => AppError::Invalid(reason),
+            PortError::Provider(message) => AppError::Provider(message),
             other => AppError::Port(other),
         }
     }
@@ -50,6 +54,7 @@ impl AppError {
             AppError::Generation(_) => "invalid_generation",
             AppError::Export(_) => "invalid_package",
             AppError::Stage(_) => "invalid_stage",
+            AppError::Provider(_) => "provider_failed",
             AppError::Port(_) => "storage_failure",
         }
     }

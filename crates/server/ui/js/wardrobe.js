@@ -363,7 +363,12 @@ export function wardrobeActions({ guarded }) {
       // Ask first, create second: words nobody knows must not leave an empty character behind.
       const composed = await api.post('/wardrobe/compose', { text, base: lookOf(state.asset) || defaultLook() });
       state.compose.missed = !composed.matched.length;
-      if (!composed.matched.length) {
+      if (!composed.matched.length && state.llm.status?.ready && state.llm.status.auto && state.llm.status.model) {
+        // Nobody knows these words: the connected model is asked to write the recipe.
+        await run('llm.create', { brief: text, type: 'character' });
+        state.compose.result = state.llm.note;
+        state.compose.missed = !state.llm.done;
+      } else if (!composed.matched.length) {
         state.compose.result = t('compose.no_match');
         play('error');
       } else if (!(await ensureCharacter())) {
@@ -385,6 +390,53 @@ export function wardrobeActions({ guarded }) {
       play('roll');
     }),
     'motion.toggle': () => { state.motionPlaying = !state.motionPlaying; emit('panel'); emit('view'); },
+    // The connected model: settings (never the key itself), its model list, and writing an asset.
+    'llm.load': async () => { try { state.llm.status = await api.get('/llm'); } catch { state.llm.status = null; } },
+    'llm.models': async () => {
+      const llm = state.llm;
+      llm.modelsState = 'loading';
+      try {
+        llm.models = (await api.get('/llm/models')).models;
+        llm.modelsState = 'ready';
+      } catch (error) {
+        llm.modelsState = 'error';
+        llm.modelsError = error.message;
+      }
+      emit('panel');
+    },
+    'llm.set': (change) => guarded(async () => {
+      state.llm.status = await api.put('/llm', change);
+      if ('base_url' in change || 'api_key' in change) { state.llm.modelsState = 'idle'; state.llm.models = []; toast(t('llm.saved'), 'success'); }
+      emit('panel');
+    }),
+    'llm.create': async ({ brief, type }) => {
+      const llm = state.llm;
+      if (llm.busy) return;
+      if (!llm.status?.model) { llm.note = t('llm.choose_model'); state.folds.add('recipe.title'); emit('panel'); return; }
+      Object.assign(llm, { busy: true, done: false, note: t('llm.asking', { model: llm.status.model }) });
+      state.recipe.issues = [];
+      state.compose.result = llm.note;
+      emit('panel');
+      try {
+        const written = await api.post('/llm/recipes', { brief, type });
+        llm.note = t(written.attempts > 1 ? 'llm.done_corrected' : 'llm.done', { model: written.model, name: written.asset.name, attempts: written.attempts });
+        llm.done = true;
+        llm.busy = false;
+        await run('asset.adopt', written);
+      } catch (error) {
+        play('error');
+        if (error.code === 'validation_failed') {
+          state.recipe.issues = error.issues;
+          llm.note = t('llm.gave_up', { model: llm.status.model });
+        } else {
+          // The service's own words: usually "this model is unavailable, pick another".
+          llm.note = t('llm.failed', { model: llm.status.model, reason: error.message });
+        }
+        state.folds.add('recipe.title');
+      }
+      llm.busy = false;
+      emit('panel');
+    },
     // The recipe door: hand a language model the catalogue, take a recipe back.
     'recipe.open': (brief) => { if (brief) state.recipe.brief = brief; state.folds.add('recipe.title'); state.rail = 'library'; emit('rail'); document.getElementById('recipe-brief')?.scrollIntoView({ block: 'center' }); },
     'recipe.prompt': () => guarded(async () => {

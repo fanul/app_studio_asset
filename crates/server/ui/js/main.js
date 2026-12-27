@@ -331,6 +331,7 @@ async function boot() {
   await setLanguage(preferredLanguage());
   [state.meta] = await Promise.all([api.get('/meta'), loadCatalog()]);
   registerActions();
+  await run('llm.load');
   initPanels();
   initCanvas();
   initLibrary();

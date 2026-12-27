@@ -17,6 +17,10 @@ pub enum PortError {
     NotFound(String),
     #[error("rejected: {0}")]
     Rejected(String),
+    /// A service outside the studio answered with an error or not at all. The text is
+    /// meant for the person at the screen ("this model is out of quota").
+    #[error("{0}")]
+    Provider(String),
 }
 
 pub type PortResult<T> = Result<T, PortError>;
@@ -115,4 +119,12 @@ pub trait Files: Send + Sync + 'static {
         name: &str,
     ) -> impl Future<Output = PortResult<BTreeMap<String, Vec<u8>>>> + Send;
     fn packages(&self) -> impl Future<Output = PortResult<Vec<PackageInfo>>> + Send;
+}
+
+/// A language model: one prompt in, one answer out. The studio decides what to ask and
+/// checks what comes back; which service answers is infrastructure's business.
+pub trait TextModel: Send + Sync {
+    /// The model's name, recorded as the author of what it writes.
+    fn name(&self) -> &str;
+    fn complete(&self, prompt: &str) -> impl Future<Output = PortResult<String>> + Send;
 }
