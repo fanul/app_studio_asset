@@ -165,6 +165,8 @@ function assetInspector() {
 
 export function renderSide() {
   const root = document.getElementById('side');
+  // In the asset editor the library is a tab of the panel; this column serves the Stage.
+  if (state.mode !== 'stage') { clear(root); return; }
   if (hasFocusWithin(root) && root.querySelector('.search input') === document.activeElement) {
     // Keep the search box (and its caret) while results refresh underneath it.
     root.querySelector('.asset-results').replaceChildren(results());
@@ -193,6 +195,7 @@ function inspectorContent() {
 }
 
 export function renderInspector() {
+  if (state.mode !== 'stage') return;
   const body = document.querySelector('#side .inspector-body');
   if (!body) return renderSide();
   if (hasFocusWithin(body)) return;

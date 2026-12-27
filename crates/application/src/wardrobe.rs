@@ -95,10 +95,7 @@ impl<S: Store, F: Files> Studio<S, F> {
             asset.version = 1;
             asset.license = "CC0-1.0".to_string();
             asset.author = "Asset Studio".to_string();
-            asset.description = format!(
-                "Starter character built from the words \"{}\".",
-                starter.words
-            );
+            asset.description = format!("Karakter awal dari kata \"{}\".", starter.words);
             if let Some(profile) = &mut asset.character {
                 profile.look = Some(wardrobe::starter_look(starter));
             }

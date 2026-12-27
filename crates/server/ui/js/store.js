@@ -11,7 +11,17 @@ const clone = (value) => (value === null || value === undefined ? value : struct
 export const state = {
   meta: null,
   mode: 'assets', // 'assets' | 'stage'
-  rail: 'library',
+  rail: 'library', // 'library' | 'wear' | 'motion' | 'face' | 'files' | 'validate'
+  // figure editor
+  shape: '3d', // what the stage shows: '3d' | 'paper' | 'both' | 'board'
+  angle: 'front', // camera preset, or null after a free orbit
+  slot: 'top',
+  colorIndex: 0,
+  partQuery: '',
+  poseQuery: '',
+  motionTab: 'pose', // 'pose' | 'motion'
+  motionPlaying: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  compose: { text: '', result: '' },
   // library
   assets: [],
   catalog: [], // every live asset, unfiltered: pickers, relations and the stage read this
@@ -109,6 +119,13 @@ class Doc {
     this.redoStack = [];
     this.lastKey = null;
     this.touch(source, 300);
+  }
+
+  /** Changes derived data (such as rendered reference views) without adding an undo step. */
+  amend(mutator) {
+    if (!this.value) return;
+    mutator(this.value);
+    this.touch('server', 0);
   }
 
   touch(source, delay) {

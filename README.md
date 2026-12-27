@@ -13,7 +13,23 @@ cargo run -p server
 ```
 
 Then open <http://127.0.0.1:4317>. Data lives in `./data` (SQLite database, media,
-exports, imports). The first start seeds three starter templates.
+exports, imports). The first start seeds three starter templates and the starter
+characters of the part catalogue.
+
+## The figure editor
+
+A character is built on a 3D stage from catalogue parts: pick clothes, a pose, a
+motion and a face from tiles, type a few words ("kurir kehujanan, panik") to dress it
+in one step, or shuffle. The Display menu switches between the 3D figure, a flat
+paper cut-out, both side by side, and the 2D reference board, and sets stage colour,
+material, outline and picture quality. Saving renders the six reference views from
+the figure, so the board, the Stage and exported crates all show the same character.
+
+The part catalogue is one file, `crates/domain/catalog/v1.json`: slots, parts with
+default colours, poses, expressions, motions, the word list and the starters. The
+domain validates looks against it and the UI reads it from `GET /api/v1/wardrobe`.
+How each part is drawn lives in `crates/server/ui/js/figure.js`, keyed by the part's
+`shape` and `params`; a part needs an entry in both.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -44,10 +60,10 @@ A modular monolith in four crates. Dependencies point one way:
 
 | Crate | Holds |
 |---|---|
-| `crates/domain` | The manifest model and every rule: assets and tags, characters, items, relations, generation (locks, scope, prompt composition), validation, versioning, export templates, and the stage with its fixed-tick simulator. No I/O. |
+| `crates/domain` | The manifest model and every rule: assets and tags, characters, items, relations, the wardrobe (part catalogue, make-from-words, seeded looks), generation (locks, scope, prompt composition), validation, versioning, export templates, and the stage with its fixed-tick simulator. No I/O. |
 | `crates/application` | Use cases (`Studio`), the two ports (`Store`, `Files`), the audit trail, and the deterministic mock AI provider. One `Store::commit` per use case. |
 | `crates/infrastructure` | SQLite store (SQLx, tracked migrations) and filesystem storage (content-addressed media, atomic package writes). |
-| `crates/server` | Axum HTTP API (`/api/v1`), request context and typed errors, and the embedded UI in `crates/server/ui` (plain HTML, CSS and ES modules; English and Indonesian). |
+| `crates/server` | Axum HTTP API (`/api/v1`), request context and typed errors, and the embedded UI in `crates/server/ui` (plain HTML, CSS and ES modules, with three.js for the figure; Indonesian and English). |
 
 `crates/domain/src/manifest.rs` and `crates/domain/src/stage.rs` are shipped verbatim
 inside exported crates as `src/asset.rs` and `src/stage.rs`. They must stay
@@ -59,7 +75,9 @@ Copy an exported asset crate into `data/imports/`, then choose it under
 Library > Import a crate. The package is verified as a whole (checksums, schema
 version, media content) before anything is stored, and the source folder is only read.
 
-## Fonts
+## Bundled third-party files
 
-The UI bundles Bricolage Grotesque and Inter under the SIL Open Font License 1.1.
-The license texts are in `crates/server/ui/fonts/`.
+- Bricolage Grotesque and Inter, SIL Open Font License 1.1. Texts in
+  `crates/server/ui/fonts/`.
+- three.js 0.188.0, MIT, unmodified in `crates/server/ui/vendor/three/` with its
+  license and update notes. Nothing is loaded from a CDN at run time.

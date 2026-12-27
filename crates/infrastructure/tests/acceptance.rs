@@ -674,3 +674,71 @@ async fn stage_drag_drop_paths_jump_and_deterministic_playback() {
         1
     );
 }
+
+#[tokio::test]
+async fn starter_characters_are_seeded_once_and_a_locked_outfit_survives_randomize() {
+    let dir = temp_dir("starters");
+    let studio = open(&dir).await;
+    let expected = domain::wardrobe::catalog().starters.len();
+    assert_eq!(studio.seed_starters(&ctx()).await.unwrap(), expected);
+    assert_eq!(
+        studio.seed_starters(&ctx()).await.unwrap(),
+        0,
+        "seeding is idempotent"
+    );
+
+    let starters = studio.list(&Filter::default(), false).await.unwrap();
+    assert_eq!(starters.len(), expected);
+    let courier = starters
+        .iter()
+        .find(|view| view.asset.slug == "kurir")
+        .unwrap();
+    assert!(courier.asset.template && courier.asset.version == 1);
+    let look = courier
+        .asset
+        .character
+        .as_ref()
+        .unwrap()
+        .look
+        .as_ref()
+        .unwrap();
+    assert_eq!(look.wear["prop"].part, "parcel");
+    let gate = studio.validate(&courier.asset.id).await.unwrap();
+    assert_eq!(codes(&gate, Severity::Error), Vec::<&str>::new());
+
+    // A copy keeps the figure. With the outfit locked, randomize changes other things only.
+    let new = NewAsset {
+        asset_type: AssetType::Character,
+        name: "Kurir Pagi".into(),
+        template_id: Some(courier.asset.id.clone()),
+    };
+    let mut mine = studio.create(&ctx(), new).await.unwrap().asset;
+    assert_eq!(mine.character.as_ref().unwrap().look.as_ref(), Some(look));
+    mine.locks = vec!["outfit".to_string()];
+    let mine = studio
+        .update(&ctx(), &mine.id.clone(), mine)
+        .await
+        .unwrap()
+        .asset;
+    let request = RandomizeRequest {
+        scope: Scope::Unlocked,
+        component: None,
+        seed: Some(31),
+    };
+    let rolled = studio
+        .randomize(&ctx(), &mine.id, request)
+        .await
+        .unwrap()
+        .asset;
+    let before = mine.character.as_ref().unwrap().look.as_ref().unwrap();
+    let after = rolled.character.as_ref().unwrap().look.as_ref().unwrap();
+    assert_eq!(after.wear, before.wear, "the locked outfit did not move");
+    assert_ne!(
+        (&after.skin, &after.expression, &after.pose),
+        (&before.skin, &before.expression, &before.pose)
+    );
+
+    // A starter the user deleted stays deleted.
+    studio.delete(&ctx(), &courier.asset.id).await.unwrap();
+    assert_eq!(studio.seed_starters(&ctx()).await.unwrap(), 0);
+}

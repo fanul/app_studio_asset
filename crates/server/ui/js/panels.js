@@ -1,12 +1,17 @@
-// Left panel of the asset editor. One shared editor for every asset type: which
-// sections appear depends on the capabilities the server reports for the type.
+// The panel beside the rail. The four figure tabs live in wardrobe.js; this file holds
+// the form-driven parts (files, metadata, relations, generator, quality gate) and the
+// router. One shared editor for every asset type: which sections appear depends on the
+// capabilities the server reports for the type.
 
 import { h, clear, uid, hasFocusWithin, add } from './dom.js';
 import { icon } from './icons.js';
-import { t, tOr } from './i18n.js';
+import { t, tOr, language } from './i18n.js';
 import { api, mediaUrl } from './api.js';
 import { state, on, emit, run, edit } from './store.js';
 import { toastError } from './dialogs.js';
+import { libraryTab, wearTab, motionTab, faceTab } from './wardrobe.js';
+import { candidateTray } from './canvas.js';
+import { lastRequest } from './api.js';
 
 const getPath = (object, path) => path.split('.').reduce((value, key) => (value === null || value === undefined ? undefined : value[key]), object);
 
@@ -135,7 +140,18 @@ async function pickFile(accept = 'image/png,image/jpeg,image/webp,image/gif,imag
 
 const drafts = { type: 'character', name: '', template: '', packageName: '', stageName: '' };
 
-function libraryPanel() {
+const openFolds = new Set();
+
+/** A collapsible section for the less common controls; it remembers whether it was open. */
+function fold(titleKey, children, { id = titleKey } = {}) {
+  const details = h('details', { class: 'fold', open: openFolds.has(id) },
+    h('summary', { class: 'fold-head' }, h('span', { text: t(titleKey) }), icon('chevron', 18)),
+    h('div', { class: 'fold-body' }, children));
+  details.addEventListener('toggle', () => { if (details.open) openFolds.add(id); else openFolds.delete(id); });
+  return details;
+}
+
+function libraryExtras() {
   const nameInput = h('input', { type: 'text', value: drafts.name, autocomplete: 'off', maxlength: 120, onInput: () => { drafts.name = nameInput.value; } });
   const types = state.meta.asset_types.map((entry) => ({ value: entry.type, label: t(`type.${entry.type}`) }));
   const templates = state.catalog.filter((view) => view.asset.template && view.asset.type === drafts.type).map((view) => ({ value: view.asset.id, label: view.asset.name }));
@@ -146,7 +162,7 @@ function libraryPanel() {
   };
   const stageInput = h('input', { type: 'text', value: drafts.stageName, autocomplete: 'off', maxlength: 80, onInput: () => { drafts.stageName = stageInput.value; } });
 
-  return [
+  return fold('library.more', [
     group('library.new', [
       wrap(t('field.type'), selectControl(types, drafts.type, (value) => { drafts.type = value; drafts.template = ''; renderPanel(); })),
       wrap(t('field.name'), nameInput),
@@ -178,7 +194,7 @@ function libraryPanel() {
         h('span', { class: 'row-main' }, h('strong', { text: view.asset.name }), h('span', { class: 'muted', text: t(`type.${view.asset.type}`) })),
         button('common.restore', () => run('asset.restore', view.asset.id))))),
     ]) : null,
-  ];
+  ]);
 }
 
 const generator = { target: 'active', type: 'character', prompt: '', negative: '', styleGuide: '', references: [], seed: 1, variants: 3, locks: [], scope: 'entire', component: '', pose: '', view: '' };
@@ -259,7 +275,7 @@ function generatePanel() {
       generator.scope === 'component' ? wrap(t('scope.which'), selectControl(components.map((key) => ({ value: key, label: t(`component.${key}`) })), generator.component || state.component || components[0], (value) => { generator.component = value; })) : null,
     ]),
     button('generate.run', submit, { kind: 'primary', iconName: 'generate' }),
-    state.candidates.length ? h('p', { class: 'hint', text: t('generate.review_hint', { count: state.candidates.length }) }) : null,
+    candidateTray(),
   ];
 }
 
@@ -398,7 +414,6 @@ function componentsPanel() {
     ], { lock: 'anchors' }));
   }
   if (can('states')) sections.push(group('components.states', [listField('item.state_variants', 'field.state_variants', { hint: t('hint.states') })], { lock: 'material' }));
-  if (can('variants')) sections.push(variantsGroup());
   return sections;
 }
 
@@ -428,13 +443,13 @@ function appearancePanel() {
   ];
 }
 
-function posePanel() {
-  return [
+function poseAdvanced() {
+  return fold('motion.advanced', [
     state.asset.character ? group('pose.character', [listField('character.allowed_poses', 'field.allowed_poses', { hint: t('hint.poses') })], { lock: 'pose' }) : null,
     state.asset.item ? group('pose.item', [listField('item.compatible_rigs', 'field.compatible_rigs', { hint: t('hint.empty_means_any') }), listField('item.compatible_poses', 'field.compatible_poses', { hint: t('hint.empty_means_any') })], { lock: 'pose' }) : null,
     group('pose.compatibility', [listField('compatibility.rigs', 'field.rigs'), listField('compatibility.poses', 'field.poses'), listField('compatibility.slots', 'field.slots')]),
     group('pose.stage', [h('p', { class: 'hint', text: t('pose.stage_hint') }), button('mode.stage', () => run('mode.set', 'stage'), { iconName: 'stage' })]),
-  ];
+  ]);
 }
 
 const attachDraft = { item: '', slot: '', anchor: '' };
@@ -577,8 +592,8 @@ function metadataPanel() {
         h('dt', { text: t('field.id') }), h('dd', {}, h('code', { text: asset.id })),
         h('dt', { text: t('field.version') }), h('dd', { text: String(asset.version) }),
         h('dt', { text: t('field.source') }), h('dd', { text: t(`source.${asset.source}`) }),
-        h('dt', { text: t('field.created') }), h('dd', { text: new Date(asset.created_at).toLocaleString() }),
-        h('dt', { text: t('field.updated') }), h('dd', { text: new Date(asset.updated_at).toLocaleString() }),
+        h('dt', { text: t('field.created') }), h('dd', { text: new Date(asset.created_at).toLocaleString(language()) }),
+        h('dt', { text: t('field.updated') }), h('dd', { text: new Date(asset.updated_at).toLocaleString(language()) }),
         asset.model_provider_metadata ? [h('dt', { text: t('field.model') }), h('dd', { text: `${asset.model_provider_metadata.provider} / ${asset.model_provider_metadata.model}` })] : null),
       numberField('seed', 'generate.seed', { step: 1, min: 0, nullable: true }),
       textField('negative_prompt', 'generate.negative'),
@@ -587,7 +602,7 @@ function metadataPanel() {
     ]),
     group('metadata.history', [
       state.history.length ? h('ul', { class: 'rows' }, state.history.map((snapshot) => h('li', { class: 'row' },
-        h('span', { class: 'row-main' }, h('strong', { text: t('metadata.version_n', { n: snapshot.version }) }), h('span', { class: 'muted', text: `${t(`reason.${snapshot.reason}`)} · ${new Date(snapshot.created_at).toLocaleString()}` })),
+        h('span', { class: 'row-main' }, h('strong', { text: t('metadata.version_n', { n: snapshot.version }) }), h('span', { class: 'muted', text: `${t(`reason.${snapshot.reason}`)} · ${new Date(snapshot.created_at).toLocaleString(language())}` })),
         button('metadata.diff', () => run('history.diff', snapshot)),
         button('common.restore', () => run('history.restore', snapshot), { kind: 'ghost' })))) : h('p', { class: 'muted', text: t('metadata.no_history') }),
     ]),
@@ -595,19 +610,28 @@ function metadataPanel() {
   ];
 }
 
-const RAIL_FOR_FIELD = { name: 'metadata', id: 'metadata', slug: 'metadata', tags: 'metadata', free_tags: 'metadata', license: 'metadata', status: 'metadata', seed: 'metadata', prompt_history: 'generate', files: 'files', thumbnail: 'files', reference_images: 'files', attachments: 'relations', dependencies: 'relations', variants: 'components' };
+/** Where a quality-gate issue is fixed: the tab, and the fold to open inside "Files". */
+function placeOf(field) {
+  if (field.startsWith('character.look.wear')) return { rail: 'wear' };
+  if (field.startsWith('character.look.pose') || field.startsWith('character.look.motion')) return { rail: 'motion' };
+  if (field.startsWith('character.look')) return { rail: 'face' };
+  const head = field.split('.')[0];
+  const foldFor = { attachments: 'files.fold_relations', dependencies: 'files.fold_relations', variants: 'variants.title', files: 'files.fold_images', thumbnail: 'files.fold_images', reference_images: 'files.fold_images', character: 'files.fold_components', item: 'files.fold_components', palette: 'files.fold_style', consistency: 'files.fold_style', prompt_history: 'files.fold_generate', seed: 'files.fold_system' };
+  return { rail: 'files', fold: foldFor[head] };
+}
 
 function validatePanel() {
   const errors = state.issues.filter((issue) => issue.severity === 'error');
   const warnings = state.issues.filter((issue) => issue.severity === 'warning');
   const list = (issues, kind) => h('ul', { class: 'issues' }, issues.map((issue) => {
-    const rail = RAIL_FOR_FIELD[issue.field.split('.')[0]] || 'components';
+    const place = placeOf(issue.field);
     return h('li', { class: `issue is-${kind}` },
       icon(kind === 'error' ? 'error' : 'warn', 18),
       h('span', { class: 'row-main' }, h('strong', { text: t(`issue.${issue.code}`, { detail: issue.detail }) }), h('span', { class: 'muted', text: issue.field })),
-      button('validate.go', () => run('rail.set', rail), { kind: 'ghost', params: { section: t(`rail.${rail}`) } }));
+      button('validate.go', () => { if (place.fold) openFolds.add(place.fold); run('rail.set', place.rail); }, { kind: 'ghost', params: { section: t(`rail.${place.rail}`) } }));
   }));
   return [
+    h('h2', { class: 'panel-title', id: 'panel-title', text: t('rail.validate') }),
     h('div', { class: `gate ${errors.length ? 'is-blocked' : 'is-clear'}`, role: 'status' },
       icon(errors.length ? 'error' : 'check', 22),
       h('div', {}, h('strong', { text: t(errors.length ? 'validate.blocked' : 'validate.clear') }), h('p', { text: t('validate.counts', { errors: errors.length, warnings: warnings.length }) }))),
@@ -621,27 +645,78 @@ function validatePanel() {
   ];
 }
 
-const PANELS = { library: libraryPanel, generate: generatePanel, components: componentsPanel, appearance: appearancePanel, pose: posePanel, relations: relationsPanel, files: filesPanel, metadata: metadataPanel, validate: validatePanel };
-const NEEDS_ASSET = ['components', 'appearance', 'pose', 'relations', 'files', 'metadata', 'validate'];
+/** "Files": the asset's name and tags first, then everything less common behind folds. */
+function filesTab() {
+  const asset = state.asset;
+  const [identity, tags, provenance, history, danger] = metadataPanel();
+  const meta = state.meta;
+  return [
+    h('h2', { class: 'panel-title', id: 'panel-title', text: t('rail.files') }),
+    identity,
+    tags,
+    group('files.share', [
+      h('p', { class: 'hint', text: t('files.share_hint') }),
+      h('div', { class: 'btn-row' },
+        button('header.save', () => run('save'), { kind: 'primary', iconName: 'save' }),
+        button('header.export', () => run('export'), { iconName: 'export' }),
+        can('variants') ? button('header.compare', () => run('compare'), { iconName: 'compare', disabled: !asset.variants.length }) : null),
+    ]),
+    history,
+    can('variants') ? fold('variants.title', variantsGroup()) : null,
+    fold('files.fold_images', filesPanel()),
+    fold('files.fold_relations', relationsPanel()),
+    fold('files.fold_components', componentsPanel()),
+    fold('files.fold_style', appearancePanel()),
+    fold('files.fold_generate', generatePanel()),
+    fold('files.fold_system', [
+      provenance,
+      group('files.system', [h('dl', { class: 'facts' },
+        h('dt', { text: t('system.schema') }), h('dd', { text: String(meta.schema_version) }),
+        h('dt', { text: t('system.api') }), h('dd', { text: meta.api_version }),
+        h('dt', { text: t('system.export_template') }), h('dd', { text: String(meta.export_template_version) }),
+        lastRequest.correlationId ? [h('dt', { text: t('system.request') }), h('dd', {}, h('code', { text: lastRequest.correlationId }))] : null)]),
+    ]),
+    danger,
+  ];
+}
+
+const PANELS = { library: () => libraryTab(libraryExtras), wear: wearTab, motion: () => motionTab(poseAdvanced), face: faceTab, files: filesTab, validate: validatePanel };
+const NEEDS_ASSET = ['files', 'validate'];
 
 export function renderPanel() {
   if (state.mode !== 'assets') return;
   const root = document.getElementById('panel');
   const scroll = root.scrollTop;
+  // Keep the caret in a search box and the focused tile across the rebuild.
+  const active = root.contains(document.activeElement) ? document.activeElement : null;
+  const caret = active?.dataset?.search ? [active.selectionStart, active.selectionEnd] : null;
+  const tileId = active?.dataset?.tile;
   clear(root);
-  add(root, h('h2', { class: 'panel-title', id: 'panel-title', text: t(`rail.${state.rail}`) }));
   root.setAttribute('aria-labelledby', 'panel-title');
+  root.dataset.rail = state.rail;
   if (NEEDS_ASSET.includes(state.rail) && !state.asset) {
-    add(root, empty('empty.no_asset', 'empty.no_asset_body', button('rail.library', () => run('rail.set', 'library'), { kind: 'primary' })));
+    add(root, h('h2', { class: 'panel-title', id: 'panel-title', text: t(`rail.${state.rail}`) }),
+      empty('empty.no_asset', 'empty.no_asset_body', button('rail.library', () => run('rail.set', 'library'), { kind: 'primary' })));
     return;
   }
   add(root, h('div', { class: 'panel-body' }, PANELS[state.rail]()));
   root.scrollTop = scroll;
+  if (caret) {
+    const input = root.querySelector('[data-search]');
+    input?.focus();
+    input?.setSelectionRange(...caret);
+  } else if (tileId) {
+    root.querySelector(`[data-tile="${CSS.escape(tileId)}"]`)?.focus();
+  }
 }
 
 export function initPanels() {
-  on(['rail', 'mode', 'lang', 'history', 'stages', 'candidates'], renderPanel);
-  on('assets', () => { if (!hasFocusWithin(document.getElementById('panel'))) renderPanel(); });
+  on(['rail', 'mode', 'lang', 'history', 'stages', 'candidates', 'panel'], renderPanel);
+  on('assets', () => {
+    const root = document.getElementById('panel');
+    // A search box may be rebuilt (its caret is restored); any other field being typed in may not.
+    if (!hasFocusWithin(root) || document.activeElement?.dataset?.search) renderPanel();
+  });
   // Typing must not rebuild the form under the caret; structural edits and loads do.
   on('asset', ({ source }) => {
     const typing = hasFocusWithin(document.getElementById('panel'));
