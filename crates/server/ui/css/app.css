@@ -275,7 +275,7 @@ details > summary::-webkit-details-marker { display: none; }
 .fit-item { cursor: move; }
 .fit-box { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 8 6; }
 .fit-item.is-clipping .fit-box { stroke: var(--danger); stroke-width: 3.5; stroke-dasharray: 3 5; }
-.fit-warning { font: 700 18px var(--body); fill: var(--danger); paint-order: stroke; stroke: #fff; stroke-width: 4px; }
+.fit-warning { font: 600 18px var(--body); fill: var(--danger); paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 .before-cover { fill: var(--page); }
 .split-handle { cursor: ew-resize; }
 .split-handle line { stroke: var(--text); stroke-width: 3; }
@@ -326,7 +326,7 @@ details > summary::-webkit-details-marker { display: none; }
 .plan-jump .plan-line { stroke-dasharray: 10 6; }
 .plan.is-selected .plan-line { stroke: var(--accent); stroke-width: 4; stroke-dasharray: none; }
 .plan.has-warning .plan-line { stroke: var(--warn); }
-.plan-warning { font: 700 16px var(--body); fill: var(--warn); paint-order: stroke; stroke: #fff; stroke-width: 4px; }
+.plan-warning { font: 600 16px var(--body); fill: var(--warn); paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 marker.arrow path { fill: #475569; }
 marker.arrow-selected path { fill: var(--accent); }
 marker.arrow-warning path { fill: var(--warn); }
