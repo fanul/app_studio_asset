@@ -5,7 +5,7 @@ mod http;
 mod ui;
 
 use application::{Ctx, Studio};
-use infrastructure::{FsFiles, SqliteStore};
+use infrastructure::{FsFiles, LlmGateway, SqliteStore};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
@@ -43,10 +43,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if seeded > 0 {
         tracing::info!(templates = seeded, "seeded starter templates");
     }
+    let starters = studio.seed_starters(&Ctx::system()).await?;
+    if starters > 0 {
+        tracing::info!(characters = starters, "seeded starter characters");
+    }
 
     let listener = tokio::net::TcpListener::bind(&address).await?;
     tracing::info!(address = %listener.local_addr()?, data_dir = %data_dir.display(), "Asset Studio is listening");
-    axum::serve(listener, http::router(studio))
+    let llm = Arc::new(LlmGateway::open(&data_dir)?);
+    if llm.status().ready {
+        tracing::info!(model = %llm.status().model, "a language model is connected");
+    }
+    axum::serve(listener, http::router(studio, llm))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())

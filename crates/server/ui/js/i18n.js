@@ -3,7 +3,7 @@
 
 let dictionary = {};
 let fallback = {};
-let current = 'en';
+let current = 'id';
 const missing = new Set();
 
 export const LANGUAGES = [
@@ -17,13 +17,16 @@ async function fetchDictionary(lang) {
   return response.json();
 }
 
-export async function setLanguage(lang) {
+// Written only when someone picks a language, so the default can still apply to everyone else.
+const STORAGE_KEY = 'asset-studio.language';
+
+export async function setLanguage(lang, { remember = false } = {}) {
   if (!LANGUAGES.some((l) => l.code === lang)) lang = 'en';
   if (!Object.keys(fallback).length) fallback = await fetchDictionary('en');
   dictionary = lang === 'en' ? fallback : await fetchDictionary(lang);
   current = lang;
   document.documentElement.lang = lang;
-  try { localStorage.setItem('asset-studio.lang', lang); } catch { /* storage may be unavailable */ }
+  if (remember) { try { localStorage.setItem(STORAGE_KEY, lang); } catch { /* storage may be unavailable */ } }
   apply(document);
 }
 
@@ -33,10 +36,11 @@ export function language() {
 
 export function preferredLanguage() {
   try {
-    const stored = localStorage.getItem('asset-studio.lang');
+    const stored = localStorage.getItem(STORAGE_KEY);
     if (stored) return stored;
   } catch { /* ignore */ }
-  return (navigator.language || 'en').toLowerCase().startsWith('id') ? 'id' : 'en';
+  // Indonesian is the studio's first language; English is one choice away in Display.
+  return 'id';
 }
 
 export function has(key) {

@@ -9,8 +9,10 @@ pub mod export;
 pub mod generation;
 pub mod mock_provider;
 pub mod ports;
+pub mod recipes;
 pub mod relations;
 pub mod stages;
+pub mod wardrobe;
 
 use domain::manifest::Asset;
 use domain::validation::{self, Context, Issue};

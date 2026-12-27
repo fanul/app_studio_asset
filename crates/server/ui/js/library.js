@@ -6,6 +6,7 @@ import { icon } from './icons.js';
 import { t, tOr } from './i18n.js';
 import { mediaUrl } from './api.js';
 import { state, on, run, refreshLibrary } from './store.js';
+import { assetArt, subjectOf } from './wardrobe.js';
 
 let searchTimer = null;
 let stageInspector = null;
@@ -21,6 +22,8 @@ function statusBadge(status) {
 }
 
 function thumbnail(asset, size = 64) {
+  // An asset with a figure or a model is drawn from it, so a card always shows what the stage will.
+  if (subjectOf(asset)) return h('span', { class: 'card-thumb card-thumb-live', style: { width: `${size}px`, height: `${size}px` } }, assetArt(asset));
   const file = asset.thumbnail || asset.reference_images[0]?.file;
   return file
     ? h('img', { class: 'card-thumb', src: mediaUrl(file), alt: '', width: size, height: size, loading: 'lazy', draggable: 'false' })
@@ -165,6 +168,8 @@ function assetInspector() {
 
 export function renderSide() {
   const root = document.getElementById('side');
+  // In the asset editor the library is a tab of the panel; this column serves the Stage.
+  if (state.mode !== 'stage') { clear(root); return; }
   if (hasFocusWithin(root) && root.querySelector('.search input') === document.activeElement) {
     // Keep the search box (and its caret) while results refresh underneath it.
     root.querySelector('.asset-results').replaceChildren(results());
@@ -193,6 +198,7 @@ function inspectorContent() {
 }
 
 export function renderInspector() {
+  if (state.mode !== 'stage') return;
   const body = document.querySelector('#side .inspector-body');
   if (!body) return renderSide();
   if (hasFocusWithin(body)) return;

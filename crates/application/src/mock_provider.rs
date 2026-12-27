@@ -5,6 +5,7 @@
 //! There is deliberately no provider trait yet: a second provider is the moment to add one.
 
 use domain::manifest::{Anchor, Asset, AssetType, Rect, Vec2, View};
+use domain::wardrobe;
 
 pub const PROVIDER: &str = "mock";
 pub const MODEL: &str = "mock-deterministic-v1";
@@ -196,6 +197,10 @@ pub fn propose(base: &Asset, prompt: &str, seed: u32) -> Asset {
     asset.description = format!("{subject}. {style} style, {shape} shapes.");
 
     if let Some(profile) = &mut asset.character {
+        // The figure: a seeded look, then whatever the prompt's words ask for on top.
+        let current = profile.look.clone().unwrap_or_else(wardrobe::default_look);
+        let rolled = wardrobe::random(seed, &current, &[]);
+        profile.look = Some(wardrobe::compose(prompt, &rolled).look);
         let proportions = rng.pick(&CHARACTER_PROPORTIONS);
         asset.consistency.proportions = proportions.clone();
         asset.consistency.immutable_identity_traits = rng.pick_some(&CHARACTER_TRAITS, 2);

@@ -222,13 +222,25 @@ pub fn normalize(asset: &mut Asset) {
     asset.license = asset.license.trim().to_string();
 
     if asset.asset_type == AssetType::Character {
-        asset
+        let profile = asset
             .character
             .get_or_insert_with(characters::default_profile);
+        // Characters saved before the figure existed get the default one on their next write.
+        crate::wardrobe::normalize(
+            profile
+                .look
+                .get_or_insert_with(crate::wardrobe::default_look),
+        );
         asset.item = None;
     } else if has_item_profile(asset.asset_type) {
         asset.item.get_or_insert_with(items::default_profile);
         asset.character = None;
+    }
+
+    if asset.asset_type == AssetType::Character {
+        asset.model = None;
+    } else if let Some(model) = &mut asset.model {
+        crate::shapes::normalize(model);
     }
 
     sync_system_tags(asset);

@@ -19,7 +19,8 @@ use domain::assets::{Capability, Filter, SYSTEM_NAMESPACES, capabilities};
 use domain::generation::{GenerateRequest, components_for};
 use domain::manifest::{Asset, AssetType, RelationKind, SCHEMA_VERSION, Source, Status, View};
 use domain::stage::Stage;
-use infrastructure::{FsFiles, SqliteStore};
+use infrastructure::llm::LlmChange;
+use infrastructure::{FsFiles, LlmGateway, SqliteStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -46,6 +47,8 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, message) = match &self.0 {
             AppError::NotFound(_) => (StatusCode::NOT_FOUND, self.0.to_string()),
+            // The model service's own words, for the person who has to pick another model.
+            AppError::Provider(_) => (StatusCode::BAD_GATEWAY, self.0.to_string()),
             AppError::Port(error) => {
                 // Storage details go to the log, not to the client.
                 tracing::error!(%error, "storage failure");
@@ -183,7 +186,7 @@ async fn request_context(mut request: Request, next: Next) -> Response {
     response
 }
 
-pub fn router(app: App) -> Router {
+pub fn router(app: App, llm: Arc<LlmGateway>) -> Router {
     let api = Router::new()
         .route("/meta", get(meta))
         .route("/assets", get(list_assets).post(create_asset))
@@ -206,6 +209,15 @@ pub fn router(app: App) -> Router {
         .route("/assets/{id}/diff", get(diff))
         .route("/assets/{id}/attachments", post(attach))
         .route("/assets/{id}/attachments/{attachment}", delete(detach))
+        .route("/wardrobe", get(wardrobe_catalog))
+        .route("/wardrobe/compose", post(wardrobe_compose))
+        .route("/wardrobe/random", post(wardrobe_random))
+        .route("/llm", get(llm_status).put(llm_update))
+        .route("/llm/models", get(llm_models))
+        .route("/llm/recipes", post(llm_recipe))
+        .route("/recipes", post(create_from_recipe))
+        .route("/recipes/prompt", get(recipe_prompt))
+        .route("/assets/{id}/recipe", get(recipe_of))
         .route("/tags", get(suggest_tags))
         .route("/media", post(upload))
         .route("/generate", post(generate))
@@ -233,6 +245,7 @@ pub fn router(app: App) -> Router {
         .route("/ui/{*path}", get(ui::file))
         .route("/media/{file}", get(media))
         .nest(&format!("/api/{API_VERSION}"), api)
+        .layer(Extension(llm))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn(request_context))
         .with_state(app)
@@ -379,6 +392,127 @@ async fn randomize_asset(
     Json(request): Json<RandomizeRequest>,
 ) -> ApiResult<application::Saved> {
     Ok(Json(app.randomize(&ctx, &id, request).await?))
+}
+
+/// The part catalogue, byte for byte the file the domain validates against.
+async fn wardrobe_catalog() -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        application::wardrobe::catalog_json(),
+    )
+        .into_response()
+}
+
+async fn wardrobe_compose(
+    Json(request): Json<application::wardrobe::ComposeRequest>,
+) -> ApiResult<domain::wardrobe::Composition> {
+    Ok(Json(application::wardrobe::compose(request)?))
+}
+
+async fn wardrobe_random(
+    Json(request): Json<application::wardrobe::RandomRequest>,
+) -> ApiResult<application::wardrobe::RandomLook> {
+    Ok(Json(application::wardrobe::random(request)?))
+}
+
+/// The connection to the language model, without its key.
+async fn llm_status(Extension(llm): Extension<Arc<LlmGateway>>) -> Json<Value> {
+    Json(json!(llm.status()))
+}
+
+async fn llm_update(
+    Extension(llm): Extension<Arc<LlmGateway>>,
+    Json(change): Json<LlmChange>,
+) -> ApiResult<Value> {
+    let status = llm.update(change).await.map_err(AppError::from)?;
+    tracing::info!(base_url = %status.base_url, model = %status.model, key_set = status.key_set, "language model settings changed");
+    Ok(Json(json!(status)))
+}
+
+async fn llm_models(Extension(llm): Extension<Arc<LlmGateway>>) -> ApiResult<Value> {
+    let models = llm.models().await.map_err(AppError::from)?;
+    Ok(Json(json!({ "models": models })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ModelBrief {
+    brief: String,
+    #[serde(rename = "type")]
+    asset_type: String,
+    /// Overrides the model in the settings for this one request.
+    model: Option<String>,
+}
+
+/// Has the connected model write a recipe for the brief and creates the asset.
+async fn llm_recipe(
+    State(app): State<App>,
+    Extension(llm): Extension<Arc<LlmGateway>>,
+    Extension(ctx): Extension<Ctx>,
+    Json(request): Json<ModelBrief>,
+) -> Result<Response, ApiError> {
+    let kind = if request.asset_type.is_empty() {
+        "character"
+    } else {
+        &request.asset_type
+    };
+    let model = llm
+        .model(request.model.as_deref())
+        .map_err(AppError::from)?;
+    let started = Instant::now();
+    let written = app
+        .create_with_model(&ctx, &model, &request.brief, kind)
+        .await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match &written {
+        Ok(done) => {
+            tracing::info!(model = %done.model, attempts = done.attempts, elapsed_ms, "a model wrote an asset")
+        }
+        Err(error) => tracing::warn!(
+            code = error.code(),
+            elapsed_ms,
+            "a model could not write an asset"
+        ),
+    }
+    Ok((StatusCode::CREATED, Json(written?)).into_response())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PromptParams {
+    brief: String,
+    #[serde(rename = "type")]
+    asset_type: String,
+}
+
+/// The text to hand a language model so it answers with a recipe.
+async fn recipe_prompt(Query(params): Query<PromptParams>) -> ApiResult<Value> {
+    let kind = if params.asset_type.is_empty() {
+        "character"
+    } else {
+        &params.asset_type
+    };
+    let prompt = application::recipes::prompt(&params.brief, kind)?;
+    Ok(Json(json!({ "prompt": prompt })))
+}
+
+async fn create_from_recipe(
+    State(app): State<App>,
+    Extension(ctx): Extension<Ctx>,
+    Json(recipe): Json<domain::recipes::Recipe>,
+) -> Result<Response, ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(app.create_from_recipe(&ctx, recipe).await?),
+    )
+        .into_response())
+}
+
+async fn recipe_of(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> ApiResult<domain::recipes::Recipe> {
+    Ok(Json(app.recipe_of(&id).await?))
 }
 
 async fn export_asset(

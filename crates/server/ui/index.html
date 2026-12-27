@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="id">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,23 +10,25 @@
   <script type="module" src="/ui/js/main.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#workspace" data-i18n="a11y.skip">Skip to workspace</a>
-  <div class="shell" id="shell" data-mode="assets">
+  <a class="skip-link" href="#panel" data-i18n="a11y.skip">Lewati ke panel</a>
+  <div class="shell" id="shell" data-mode="assets" data-shape="3d" data-stage="kunyit">
     <header class="topbar">
       <div class="brand">
-        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l8-4 8 4-8 4z"/><path d="M4 8v8l8 4 8-4V8" fill="none"/><path d="M12 12v8" fill="none"/></svg>
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14"/><path d="M9 14.500q2.500-3 5 0 M18 14.500q2.500-3 5 0 M11 20q5 4 10 0"/></svg>
         <span class="brand-name">Asset Studio</span>
       </div>
       <div class="doc-title" id="doc-title"></div>
       <div class="toolbar" id="header-actions" role="toolbar" data-i18n-aria-label="header.actions"></div>
     </header>
-    <nav class="rail" id="rail" data-i18n-aria-label="rail.label"></nav>
-    <main class="workspace" id="workspace" tabindex="-1">
-      <section class="panel" id="panel" aria-live="off"></section>
+    <main class="workspace" id="workspace">
+      <section class="studio" id="studio" data-i18n-aria-label="studio.label"></section>
       <section class="canvas" id="canvas" data-i18n-aria-label="canvas.label"></section>
+      <div class="stage-overlay" id="stage-overlay"></div>
     </main>
+    <nav class="rail" id="rail" data-i18n-aria-label="rail.label"></nav>
+    <section class="panel" id="panel" tabindex="-1" aria-live="off"></section>
     <aside class="side" id="side" data-i18n-aria-label="side.label"></aside>
-    <footer class="statusbar" id="statusbar"></footer>
+    <footer class="hints" id="hints"></footer>
   </div>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <noscript>Asset Studio needs JavaScript.</noscript>

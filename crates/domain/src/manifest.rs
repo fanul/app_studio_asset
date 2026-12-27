@@ -254,6 +254,75 @@ pub struct Anchor {
     pub rotation: f64,
 }
 
+/// One catalogue part worn in a slot, with the colours chosen for it (`#rrggbb`).
+/// An empty `colors` list means the part's own default colours.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Worn {
+    pub part: String,
+    pub colors: Vec<String>,
+}
+
+/// The shapes of a face that stay the same whatever the expression. An empty id means
+/// the catalogue's default shape.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Face {
+    pub eyes: String,
+    pub nose: String,
+    pub mouth: String,
+    /// Marks such as freckles, a moustache or a scar; any number of them.
+    pub marks: Vec<String>,
+}
+
+/// One primitive of a [`Model`]. Every piece fills a box of `size` (x, y, z) centred
+/// at `at`, turned by `turn` degrees around x, y and z. One unit is half a figure:
+/// a character stands two units tall, the ground is y = 0 and +z faces the viewer.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Piece {
+    /// `ball`, `box`, `cylinder`, `cone`, `capsule` or `torus`.
+    pub shape: String,
+    pub size: [f64; 3],
+    pub at: [f64; 3],
+    pub turn: [f64; 3],
+    /// Index into the model's palette.
+    pub color: usize,
+    /// Edge rounding of a `box`, in units.
+    pub round: f64,
+}
+
+/// A 3D shape described as data: a short palette and a list of primitives. This is how
+/// anything that is not a character (a bag, a boat, a flower) gets its form, and it is
+/// plain enough for a person or a language model to write by hand.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Model {
+    pub palette: Vec<String>,
+    pub pieces: Vec<Piece>,
+}
+
+/// What the modular figure looks like. It holds catalogue ids only, so a look stays
+/// small, diffable and lockable per area; the catalogue itself is studio data and is
+/// not part of an exported crate.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Look {
+    /// Version of the part catalogue the ids refer to.
+    pub catalog_version: u32,
+    pub skin: String,
+    pub hair: Option<Worn>,
+    pub face: Face,
+    /// Body build from -50 (very thin) to 50 (very heavy); 0 is average.
+    pub build: i8,
+    pub expression: String,
+    /// Slot id (`top`, `hat`, `prop`...) to the part worn there.
+    pub wear: BTreeMap<String, Worn>,
+    pub pose: String,
+    /// Looping motion id; empty means the figure holds its pose.
+    pub motion: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct CharacterProfile {
@@ -275,6 +344,8 @@ pub struct CharacterProfile {
     pub silhouette_notes: String,
     /// Normalized body silhouette box, used for the clipping check.
     pub body_bounds: Option<Rect>,
+    /// The modular figure, when the character is built from catalogue parts.
+    pub look: Option<Look>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -381,6 +452,8 @@ pub struct Asset {
     pub locks: Vec<String>,
     pub character: Option<CharacterProfile>,
     pub item: Option<ItemProfile>,
+    /// The 3D form of an asset that is not a character.
+    pub model: Option<Model>,
     pub attachments: Vec<Attachment>,
     pub template: bool,
 }

@@ -1,12 +1,17 @@
-// Left panel of the asset editor. One shared editor for every asset type: which
-// sections appear depends on the capabilities the server reports for the type.
+// The panel beside the rail. The four figure tabs live in wardrobe.js; this file holds
+// the form-driven parts (files, metadata, relations, generator, quality gate) and the
+// router. One shared editor for every asset type: which sections appear depends on the
+// capabilities the server reports for the type.
 
 import { h, clear, uid, hasFocusWithin, add } from './dom.js';
 import { icon } from './icons.js';
-import { t, tOr } from './i18n.js';
+import { t, tOr, language } from './i18n.js';
 import { api, mediaUrl } from './api.js';
 import { state, on, emit, run, edit } from './store.js';
 import { toastError } from './dialogs.js';
+import { libraryTab, wearTab, motionTab, faceTab } from './wardrobe.js';
+import { candidateTray } from './canvas.js';
+import { lastRequest } from './api.js';
 
 const getPath = (object, path) => path.split('.').reduce((value, key) => (value === null || value === undefined ? undefined : value[key]), object);
 
@@ -135,7 +140,198 @@ async function pickFile(accept = 'image/png,image/jpeg,image/webp,image/gif,imag
 
 const drafts = { type: 'character', name: '', template: '', packageName: '', stageName: '' };
 
-function libraryPanel() {
+/** A collapsible section for the less common controls; it remembers whether it was open. */
+function fold(titleKey, children, { id = titleKey, params } = {}) {
+  const details = h('details', { class: 'fold', open: state.folds.has(id) },
+    h('summary', { class: 'fold-head' }, h('span', { text: t(titleKey, params) }), icon('chevron', 18)),
+    h('div', { class: 'fold-body' }, children));
+  details.addEventListener('toggle', () => { if (details.open) state.folds.add(id); else state.folds.delete(id); });
+  return details;
+}
+
+/**
+ * A dropdown you can type in. `options` are `{ value, hint }`; typing filters them by
+ * every word typed, arrow keys move, Enter picks, Escape puts the old value back.
+ */
+function combobox({ id, label, options, value, placeholder, emptyText, onPick }) {
+  const listId = uid('combo');
+  let current = value || '';
+  let shown = [];
+  let active = -1;
+  const input = h('input', { id, type: 'text', role: 'combobox', class: 'combo-input', value: current, placeholder, autocomplete: 'off', spellcheck: 'false', 'aria-expanded': 'false', 'aria-controls': listId, 'aria-autocomplete': 'list' });
+  const list = h('ul', { class: 'combo-list', id: listId, role: 'listbox', 'aria-label': label, hidden: true });
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); };
+  const mark = () => {
+    [...list.children].forEach((item, index) => item.setAttribute('aria-selected', String(index === active)));
+    const item = shown.length ? list.children[active] : null;
+    if (item) { input.setAttribute('aria-activedescendant', item.id); item.scrollIntoView({ block: 'nearest' }); }
+  };
+  const pick = (option) => { current = option.value; input.value = current; close(); onPick(current); };
+  const open = (filtering) => {
+    const terms = filtering ? input.value.toLowerCase().split(/\s+/).filter(Boolean) : [];
+    shown = options.filter((option) => terms.every((term) => `${option.value} ${option.hint || ''}`.toLowerCase().includes(term)));
+    active = filtering ? 0 : Math.max(0, shown.findIndex((option) => option.value === current));
+    list.replaceChildren(...(shown.length
+      ? shown.map((option, index) => h('li', { class: 'combo-option', role: 'option', id: `${listId}-${index}`, 'aria-selected': 'false', onPointerdown: (event) => { event.preventDefault(); pick(option); } },
+        h('span', { class: 'combo-value', text: option.value }), option.hint ? h('span', { class: 'combo-hint', text: option.hint }) : null))
+      : [h('li', { class: 'combo-empty', text: emptyText })]));
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    mark();
+  };
+  input.addEventListener('focus', () => { input.select(); open(false); });
+  input.addEventListener('input', () => open(true));
+  input.addEventListener('blur', () => { close(); input.value = current; });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.hidden) { open(false); return; }
+      if (shown.length) { active = (active + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length; mark(); }
+    } else if (event.key === 'Enter' && !list.hidden && shown[active]) {
+      event.preventDefault();
+      pick(shown[active]);
+    } else if (event.key === 'Escape' && !list.hidden) {
+      event.stopPropagation();
+      close();
+      input.value = current;
+    }
+  });
+  const toggle = h('button', { class: 'btn btn-icon btn-ghost combo-toggle', type: 'button', tabindex: '-1', 'aria-label': label, title: label, onPointerdown: (event) => { event.preventDefault(); if (list.hidden) input.focus(); else input.blur(); } }, icon('chevron', 18));
+  return h('div', { class: 'combo' }, input, toggle, list);
+}
+
+const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
+const tokens = (count) => (count >= 1e6 ? `${Math.round(count / 1e5) / 10}M` : `${Math.round(count / 1000)}K`);
+
+/** Where the language model lives: base URL, key and model. The key is write-only. */
+function connectionFields(status) {
+  const base = h('input', { type: 'url', value: status?.base_url || '', placeholder: 'https://api.example.com/v1', autocomplete: 'off', spellcheck: 'false' });
+  const key = h('input', { type: 'password', value: '', placeholder: t(status?.key_set ? 'llm.key_saved' : 'llm.key_placeholder'), autocomplete: 'off', spellcheck: 'false' });
+  return [
+    wrap(t('llm.base_url'), base, { hint: t('llm.base_url_hint') }),
+    wrap(t('llm.api_key'), key, { hint: t('llm.key_hint') }),
+    // An empty key field means "keep the stored key": only a typed key is sent.
+    button('llm.save', () => run('llm.set', { base_url: base.value, ...(key.value ? { api_key: key.value } : {}) }), { iconName: 'check' }),
+  ];
+}
+
+function connection() {
+  const llm = state.llm;
+  const status = llm.status;
+  if (!status?.ready) return group('llm.title', [h('p', { class: 'hint', text: t('llm.not_ready') }), connectionFields(status)]);
+  if (llm.modelsState === 'idle') run('llm.models');
+  const options = llm.models.map((model) => ({ value: model.id, hint: [model.owner, model.context ? t('llm.context', { size: tokens(model.context) }) : ''].filter(Boolean).join(' · ') }));
+  const autoId = uid('auto');
+  const modelId = uid('model');
+  return group('llm.title', [
+    h('p', { class: 'hint', text: t('llm.connected', { host: hostOf(status.base_url), count: llm.models.length }) }),
+    h('div', { class: 'field' },
+      h('label', { for: modelId, text: t('llm.model') }),
+      combobox({ id: modelId, label: t('llm.model'), options, value: status.model, placeholder: t('llm.model_placeholder'), emptyText: t(llm.modelsState === 'loading' ? 'llm.models_loading' : 'llm.no_models'), onPick: (model) => run('llm.set', { model }) }),
+      h('p', { class: 'hint', text: t('llm.model_hint') })),
+    llm.modelsState === 'error' ? h('p', { class: 'field-issue is-error' }, icon('error', 16), h('span', { text: llm.modelsError }), button('common.retry', () => run('llm.models'), { kind: 'ghost' })) : null,
+    h('div', { class: 'choice' }, h('input', { type: 'checkbox', id: autoId, checked: status.auto, onChange: (event) => run('llm.set', { auto: event.target.checked }) }), h('label', { for: autoId, text: t('llm.auto') })),
+    fold('llm.change', connectionFields(status)),
+  ]);
+}
+
+/** The recipe door: a connected model writes the recipe, or any model does by copy and paste. */
+function recipeFold() {
+  const draft = state.recipe;
+  const llm = state.llm;
+  const ready = !!llm.status?.ready;
+  const types = state.meta.asset_types.map((entry) => ({ value: entry.type, label: t(`type.${entry.type}`) }));
+  const brief = h('textarea', { id: 'recipe-brief', rows: 2, maxlength: 600, value: draft.brief, placeholder: t('recipe.brief_placeholder'), onInput: () => { draft.brief = brief.value; } });
+  const answer = h('textarea', { rows: 5, class: 'mono', spellcheck: 'false', value: draft.answer, placeholder: t('recipe.answer_placeholder'), onInput: () => { draft.answer = answer.value; } });
+  if (draft.error) answer.setAttribute('aria-invalid', 'true');
+  const needBrief = () => { if (draft.brief.trim()) return false; brief.setAttribute('aria-invalid', 'true'); brief.focus(); return true; };
+  const manual = [
+    h('ol', { class: 'steps' },
+      h('li', {},
+        button('recipe.copy_prompt', () => { if (!needBrief()) run('recipe.prompt'); }, { iconName: 'copy' }),
+        draft.prompt ? h('details', {}, h('summary', { class: 'hint', text: t('recipe.show_prompt') }), h('textarea', { rows: 6, class: 'mono', readonly: true, value: draft.prompt, 'aria-label': t('recipe.show_prompt') })) : null),
+      h('li', {}, h('p', { text: t('recipe.step_model') })),
+      h('li', {},
+        wrap(t('recipe.answer'), answer),
+        draft.error ? h('p', { class: 'field-issue is-error' }, icon('error', 16), h('span', { text: draft.error })) : null,
+        button('recipe.create', () => run('recipe.create'), { kind: ready ? 'secondary' : 'primary', iconName: 'plus' }))),
+  ];
+  return fold('recipe.title', [
+    h('p', { class: 'hint', text: t(ready ? 'llm.hint' : 'recipe.hint') }),
+    connection(),
+    group('recipe.request', [
+      wrap(t('recipe.brief'), brief),
+      wrap(t('field.type'), selectControl(types, draft.type, (value) => { draft.type = value; })),
+      ready ? button(llm.busy ? 'llm.asking_short' : 'llm.create', () => { if (!needBrief()) run('llm.create', { brief: draft.brief, type: draft.type }); }, { kind: 'primary', iconName: 'generate', disabled: llm.busy, params: { model: llm.status.model || t('llm.no_model') } }) : null,
+      h('p', { class: 'llm-note', role: 'status', 'aria-busy': String(llm.busy) }, llm.note ? h('span', { text: llm.note }) : null),
+      draft.issues.length ? [
+        h('ul', { class: 'issues' }, draft.issues.map((issue) => h('li', { class: 'issue is-error' }, icon('error', 18), h('span', { class: 'row-main' }, h('strong', { text: t(`issue.${issue.code}`, { detail: issue.detail }) }), h('span', { class: 'muted', text: issue.field }))))),
+        button('recipe.copy_issues', () => run('recipe.copy_issues'), { kind: 'ghost', iconName: 'copy' }),
+      ] : null,
+    ]),
+    ready ? fold('recipe.manual', manual) : group('recipe.manual', manual),
+    state.asset ? button('recipe.copy_asset', () => run('recipe.copy_asset'), { kind: 'ghost', iconName: 'copy', params: { name: state.asset.name } }) : null,
+  ]);
+}
+
+const SHAPES = ['ball', 'box', 'cylinder', 'cone', 'capsule', 'torus'];
+
+/** "Shape": the 3D form of an asset that is not a character, piece by piece. */
+function shapePanel() {
+  const model = state.asset.model;
+  const title = h('h2', { class: 'panel-title', id: 'panel-title', text: t('rail.shape') });
+  if (!model) {
+    return [title, empty('shape.none', 'shape.none_body', h('div', { class: 'btn-row' },
+      button('shape.start', () => edit((asset) => { asset.model = { palette: ['#3F7FB5', '#FAFAF7'], pieces: [{ shape: 'box', size: [0.6, 0.6, 0.6], at: [0, 0.3, 0], turn: [0, 0, 0], color: 0, round: 0.05 }] }; }, { source: 'structure' }), { kind: 'primary', iconName: 'plus' }),
+      button('recipe.ask', () => { state.recipe.type = state.asset.type; run('recipe.open', state.asset.name); }, { iconName: 'generate' })))];
+  }
+  const triple = (path, labelKey, step, min) => h('div', { class: 'field' }, h('span', { class: 'label', text: t(labelKey) }),
+    h('div', { class: 'field-row' }, ['x', 'y', 'z'].map((axis, index) => numberField(`${path}.${index}`, `field.${axis}`, { step, min }))));
+  const json = h('textarea', { rows: 8, class: 'mono', spellcheck: 'false', value: JSON.stringify(model, null, 1) });
+  json.addEventListener('change', () => {
+    try {
+      const parsed = JSON.parse(json.value);
+      if (!Array.isArray(parsed?.palette) || !Array.isArray(parsed?.pieces)) throw new Error('not a model');
+      json.removeAttribute('aria-invalid');
+      edit((asset) => { asset.model = parsed; }, { source: 'structure' });
+    } catch { json.setAttribute('aria-invalid', 'true'); }
+  });
+  return [
+    title,
+    group('shape.palette', [
+      h('p', { class: 'hint', text: t('shape.palette_hint') }),
+      h('ul', { class: 'swatches' }, model.palette.map((color, index) => {
+        const valid = /^#[0-9a-fA-F]{6}$/.test(color);
+        const picker = h('input', { type: 'color', value: valid ? color : '#888888', 'aria-label': t('appearance.color_n', { n: index + 1 }), onInput: () => edit((asset) => { asset.model.palette[index] = picker.value.toUpperCase(); }, { coalesce: `model.palette.${index}` }) });
+        const used = model.pieces.some((piece) => piece.color === index);
+        return h('li', {}, picker, h('code', { text: `${index + 1} · ${color}` }),
+          used ? null : iconButton('trash', 'common.remove_named', () => edit((asset) => { asset.model.palette.splice(index, 1); for (const piece of asset.model.pieces) if (piece.color > index) piece.color -= 1; }, { source: 'structure' }), { params: { name: color } }));
+      })),
+      model.palette.length < 8 ? button('appearance.add_color', () => edit((asset) => asset.model.palette.push('#9AA3AD'), { source: 'structure' }), { iconName: 'plus' }) : null,
+    ], { lock: 'item_geometry' }),
+    group('shape.pieces', [
+      h('p', { class: 'hint', text: t('shape.pieces_hint') }),
+      model.pieces.map((piece, index) => {
+        const path = `model.pieces.${index}`;
+        return fold('shape.piece_n', [
+          wrap(t('shape.kind'), selectControl(SHAPES.map((shape) => ({ value: shape, label: t(`shape.kind_${shape}`) })), piece.shape, (value) => edit((asset) => { asset.model.pieces[index].shape = value; }, { source: 'structure' }))),
+          triple(`${path}.size`, 'shape.size', 0.05, 0.01),
+          triple(`${path}.at`, 'shape.at', 0.05),
+          triple(`${path}.turn`, 'shape.turn', 5),
+          piece.shape === 'box' ? numberField(`${path}.round`, 'shape.round', { step: 0.01, min: 0 }) : null,
+          wrap(t('shape.color'), selectControl(model.palette.map((color, at) => ({ value: String(at), label: `${at + 1} · ${color}` })), String(piece.color), (value) => edit((asset) => { asset.model.pieces[index].color = Number(value); }, { source: 'structure' }))),
+          h('div', { class: 'btn-row' },
+            button('shape.duplicate', () => edit((asset) => { const copy = structuredClone(asset.model.pieces[index]); copy.at[0] += 0.2; asset.model.pieces.splice(index + 1, 0, copy); }, { source: 'structure' }), { iconName: 'copy' }),
+            button('common.remove', () => edit((asset) => asset.model.pieces.splice(index, 1), { source: 'structure' }), { kind: 'ghost', iconName: 'trash' })),
+        ], { id: `piece-${index}`, params: { n: index + 1, kind: t(`shape.kind_${piece.shape}`) } });
+      }),
+      model.pieces.length < 64 ? button('shape.add', () => edit((asset) => asset.model.pieces.push({ shape: 'ball', size: [0.3, 0.3, 0.3], at: [0, 0.6, 0], turn: [0, 0, 0], color: 0, round: 0 }), { source: 'structure' }), { iconName: 'plus' }) : null,
+    ], { lock: 'item_geometry' }),
+    fold('shape.json', [wrap(t('shape.json_label'), json, { hint: t('shape.json_hint') }), button('recipe.ask', () => { state.recipe.type = state.asset.type; run('recipe.open', state.asset.name); }, { iconName: 'generate' })]),
+  ];
+}
+
+function libraryExtras() {
   const nameInput = h('input', { type: 'text', value: drafts.name, autocomplete: 'off', maxlength: 120, onInput: () => { drafts.name = nameInput.value; } });
   const types = state.meta.asset_types.map((entry) => ({ value: entry.type, label: t(`type.${entry.type}`) }));
   const templates = state.catalog.filter((view) => view.asset.template && view.asset.type === drafts.type).map((view) => ({ value: view.asset.id, label: view.asset.name }));
@@ -146,7 +342,7 @@ function libraryPanel() {
   };
   const stageInput = h('input', { type: 'text', value: drafts.stageName, autocomplete: 'off', maxlength: 80, onInput: () => { drafts.stageName = stageInput.value; } });
 
-  return [
+  return fold('library.more', [
     group('library.new', [
       wrap(t('field.type'), selectControl(types, drafts.type, (value) => { drafts.type = value; drafts.template = ''; renderPanel(); })),
       wrap(t('field.name'), nameInput),
@@ -178,7 +374,7 @@ function libraryPanel() {
         h('span', { class: 'row-main' }, h('strong', { text: view.asset.name }), h('span', { class: 'muted', text: t(`type.${view.asset.type}`) })),
         button('common.restore', () => run('asset.restore', view.asset.id))))),
     ]) : null,
-  ];
+  ]);
 }
 
 const generator = { target: 'active', type: 'character', prompt: '', negative: '', styleGuide: '', references: [], seed: 1, variants: 3, locks: [], scope: 'entire', component: '', pose: '', view: '' };
@@ -259,7 +455,7 @@ function generatePanel() {
       generator.scope === 'component' ? wrap(t('scope.which'), selectControl(components.map((key) => ({ value: key, label: t(`component.${key}`) })), generator.component || state.component || components[0], (value) => { generator.component = value; })) : null,
     ]),
     button('generate.run', submit, { kind: 'primary', iconName: 'generate' }),
-    state.candidates.length ? h('p', { class: 'hint', text: t('generate.review_hint', { count: state.candidates.length }) }) : null,
+    candidateTray(),
   ];
 }
 
@@ -398,7 +594,6 @@ function componentsPanel() {
     ], { lock: 'anchors' }));
   }
   if (can('states')) sections.push(group('components.states', [listField('item.state_variants', 'field.state_variants', { hint: t('hint.states') })], { lock: 'material' }));
-  if (can('variants')) sections.push(variantsGroup());
   return sections;
 }
 
@@ -428,13 +623,13 @@ function appearancePanel() {
   ];
 }
 
-function posePanel() {
-  return [
+function poseAdvanced() {
+  return fold('motion.advanced', [
     state.asset.character ? group('pose.character', [listField('character.allowed_poses', 'field.allowed_poses', { hint: t('hint.poses') })], { lock: 'pose' }) : null,
     state.asset.item ? group('pose.item', [listField('item.compatible_rigs', 'field.compatible_rigs', { hint: t('hint.empty_means_any') }), listField('item.compatible_poses', 'field.compatible_poses', { hint: t('hint.empty_means_any') })], { lock: 'pose' }) : null,
     group('pose.compatibility', [listField('compatibility.rigs', 'field.rigs'), listField('compatibility.poses', 'field.poses'), listField('compatibility.slots', 'field.slots')]),
     group('pose.stage', [h('p', { class: 'hint', text: t('pose.stage_hint') }), button('mode.stage', () => run('mode.set', 'stage'), { iconName: 'stage' })]),
-  ];
+  ]);
 }
 
 const attachDraft = { item: '', slot: '', anchor: '' };
@@ -577,8 +772,8 @@ function metadataPanel() {
         h('dt', { text: t('field.id') }), h('dd', {}, h('code', { text: asset.id })),
         h('dt', { text: t('field.version') }), h('dd', { text: String(asset.version) }),
         h('dt', { text: t('field.source') }), h('dd', { text: t(`source.${asset.source}`) }),
-        h('dt', { text: t('field.created') }), h('dd', { text: new Date(asset.created_at).toLocaleString() }),
-        h('dt', { text: t('field.updated') }), h('dd', { text: new Date(asset.updated_at).toLocaleString() }),
+        h('dt', { text: t('field.created') }), h('dd', { text: new Date(asset.created_at).toLocaleString(language()) }),
+        h('dt', { text: t('field.updated') }), h('dd', { text: new Date(asset.updated_at).toLocaleString(language()) }),
         asset.model_provider_metadata ? [h('dt', { text: t('field.model') }), h('dd', { text: `${asset.model_provider_metadata.provider} / ${asset.model_provider_metadata.model}` })] : null),
       numberField('seed', 'generate.seed', { step: 1, min: 0, nullable: true }),
       textField('negative_prompt', 'generate.negative'),
@@ -587,7 +782,7 @@ function metadataPanel() {
     ]),
     group('metadata.history', [
       state.history.length ? h('ul', { class: 'rows' }, state.history.map((snapshot) => h('li', { class: 'row' },
-        h('span', { class: 'row-main' }, h('strong', { text: t('metadata.version_n', { n: snapshot.version }) }), h('span', { class: 'muted', text: `${t(`reason.${snapshot.reason}`)} · ${new Date(snapshot.created_at).toLocaleString()}` })),
+        h('span', { class: 'row-main' }, h('strong', { text: t('metadata.version_n', { n: snapshot.version }) }), h('span', { class: 'muted', text: `${t(`reason.${snapshot.reason}`)} · ${new Date(snapshot.created_at).toLocaleString(language())}` })),
         button('metadata.diff', () => run('history.diff', snapshot)),
         button('common.restore', () => run('history.restore', snapshot), { kind: 'ghost' })))) : h('p', { class: 'muted', text: t('metadata.no_history') }),
     ]),
@@ -595,19 +790,29 @@ function metadataPanel() {
   ];
 }
 
-const RAIL_FOR_FIELD = { name: 'metadata', id: 'metadata', slug: 'metadata', tags: 'metadata', free_tags: 'metadata', license: 'metadata', status: 'metadata', seed: 'metadata', prompt_history: 'generate', files: 'files', thumbnail: 'files', reference_images: 'files', attachments: 'relations', dependencies: 'relations', variants: 'components' };
+/** Where a quality-gate issue is fixed: the tab, and the fold to open inside "Files". */
+function placeOf(field) {
+  if (field.startsWith('character.look.wear')) return { rail: 'wear' };
+  if (field.startsWith('character.look.pose') || field.startsWith('character.look.motion')) return { rail: 'motion' };
+  if (field.startsWith('model')) return { rail: 'shape' };
+  if (field.startsWith('character.look')) return { rail: 'face' };
+  const head = field.split('.')[0];
+  const foldFor = { attachments: 'files.fold_relations', dependencies: 'files.fold_relations', variants: 'variants.title', files: 'files.fold_images', thumbnail: 'files.fold_images', reference_images: 'files.fold_images', character: 'files.fold_components', item: 'files.fold_components', palette: 'files.fold_style', consistency: 'files.fold_style', prompt_history: 'files.fold_generate', seed: 'files.fold_system' };
+  return { rail: 'files', fold: foldFor[head] };
+}
 
 function validatePanel() {
   const errors = state.issues.filter((issue) => issue.severity === 'error');
   const warnings = state.issues.filter((issue) => issue.severity === 'warning');
   const list = (issues, kind) => h('ul', { class: 'issues' }, issues.map((issue) => {
-    const rail = RAIL_FOR_FIELD[issue.field.split('.')[0]] || 'components';
+    const place = placeOf(issue.field);
     return h('li', { class: `issue is-${kind}` },
       icon(kind === 'error' ? 'error' : 'warn', 18),
       h('span', { class: 'row-main' }, h('strong', { text: t(`issue.${issue.code}`, { detail: issue.detail }) }), h('span', { class: 'muted', text: issue.field })),
-      button('validate.go', () => run('rail.set', rail), { kind: 'ghost', params: { section: t(`rail.${rail}`) } }));
+      button('validate.go', () => { if (place.fold) state.folds.add(place.fold); run('rail.set', place.rail); }, { kind: 'ghost', params: { section: t(`rail.${place.rail}`) } }));
   }));
   return [
+    h('h2', { class: 'panel-title', id: 'panel-title', text: t('rail.validate') }),
     h('div', { class: `gate ${errors.length ? 'is-blocked' : 'is-clear'}`, role: 'status' },
       icon(errors.length ? 'error' : 'check', 22),
       h('div', {}, h('strong', { text: t(errors.length ? 'validate.blocked' : 'validate.clear') }), h('p', { text: t('validate.counts', { errors: errors.length, warnings: warnings.length }) }))),
@@ -621,27 +826,78 @@ function validatePanel() {
   ];
 }
 
-const PANELS = { library: libraryPanel, generate: generatePanel, components: componentsPanel, appearance: appearancePanel, pose: posePanel, relations: relationsPanel, files: filesPanel, metadata: metadataPanel, validate: validatePanel };
-const NEEDS_ASSET = ['components', 'appearance', 'pose', 'relations', 'files', 'metadata', 'validate'];
+/** "Files": the asset's name and tags first, then everything less common behind folds. */
+function filesTab() {
+  const asset = state.asset;
+  const [identity, tags, provenance, history, danger] = metadataPanel();
+  const meta = state.meta;
+  return [
+    h('h2', { class: 'panel-title', id: 'panel-title', text: t('rail.files') }),
+    identity,
+    tags,
+    group('files.share', [
+      h('p', { class: 'hint', text: t('files.share_hint') }),
+      h('div', { class: 'btn-row' },
+        button('header.save', () => run('save'), { kind: 'primary', iconName: 'save' }),
+        button('header.export', () => run('export'), { iconName: 'export' }),
+        can('variants') ? button('header.compare', () => run('compare'), { iconName: 'compare', disabled: !asset.variants.length }) : null),
+    ]),
+    history,
+    can('variants') ? fold('variants.title', variantsGroup()) : null,
+    fold('files.fold_images', filesPanel()),
+    fold('files.fold_relations', relationsPanel()),
+    fold('files.fold_components', componentsPanel()),
+    fold('files.fold_style', appearancePanel()),
+    fold('files.fold_generate', generatePanel()),
+    fold('files.fold_system', [
+      provenance,
+      group('files.system', [h('dl', { class: 'facts' },
+        h('dt', { text: t('system.schema') }), h('dd', { text: String(meta.schema_version) }),
+        h('dt', { text: t('system.api') }), h('dd', { text: meta.api_version }),
+        h('dt', { text: t('system.export_template') }), h('dd', { text: String(meta.export_template_version) }),
+        lastRequest.correlationId ? [h('dt', { text: t('system.request') }), h('dd', {}, h('code', { text: lastRequest.correlationId }))] : null)]),
+    ]),
+    danger,
+  ];
+}
+
+const PANELS = { library: () => libraryTab(() => [recipeFold(), libraryExtras()]), wear: wearTab, motion: () => motionTab(poseAdvanced), face: faceTab, shape: shapePanel, files: filesTab, validate: validatePanel };
+const NEEDS_ASSET = ['shape', 'files', 'validate'];
 
 export function renderPanel() {
   if (state.mode !== 'assets') return;
   const root = document.getElementById('panel');
   const scroll = root.scrollTop;
+  // Keep the caret in a search box and the focused tile across the rebuild.
+  const active = root.contains(document.activeElement) ? document.activeElement : null;
+  const caret = active?.dataset?.search ? [active.selectionStart, active.selectionEnd] : null;
+  const tileId = active?.dataset?.tile;
   clear(root);
-  add(root, h('h2', { class: 'panel-title', id: 'panel-title', text: t(`rail.${state.rail}`) }));
   root.setAttribute('aria-labelledby', 'panel-title');
+  root.dataset.rail = state.rail;
   if (NEEDS_ASSET.includes(state.rail) && !state.asset) {
-    add(root, empty('empty.no_asset', 'empty.no_asset_body', button('rail.library', () => run('rail.set', 'library'), { kind: 'primary' })));
+    add(root, h('h2', { class: 'panel-title', id: 'panel-title', text: t(`rail.${state.rail}`) }),
+      empty('empty.no_asset', 'empty.no_asset_body', button('rail.library', () => run('rail.set', 'library'), { kind: 'primary' })));
     return;
   }
   add(root, h('div', { class: 'panel-body' }, PANELS[state.rail]()));
   root.scrollTop = scroll;
+  if (caret) {
+    const input = root.querySelector('[data-search]');
+    input?.focus();
+    input?.setSelectionRange(...caret);
+  } else if (tileId) {
+    root.querySelector(`[data-tile="${CSS.escape(tileId)}"]`)?.focus();
+  }
 }
 
 export function initPanels() {
-  on(['rail', 'mode', 'lang', 'history', 'stages', 'candidates'], renderPanel);
-  on('assets', () => { if (!hasFocusWithin(document.getElementById('panel'))) renderPanel(); });
+  on(['rail', 'mode', 'lang', 'history', 'stages', 'candidates', 'panel'], renderPanel);
+  on('assets', () => {
+    const root = document.getElementById('panel');
+    // A search box may be rebuilt (its caret is restored); any other field being typed in may not.
+    if (!hasFocusWithin(root) || document.activeElement?.dataset?.search) renderPanel();
+  });
   // Typing must not rebuild the form under the caret; structural edits and loads do.
   on('asset', ({ source }) => {
     const typing = hasFocusWithin(document.getElementById('panel'));

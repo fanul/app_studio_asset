@@ -674,3 +674,283 @@ async fn stage_drag_drop_paths_jump_and_deterministic_playback() {
         1
     );
 }
+
+#[tokio::test]
+async fn starter_characters_are_seeded_once_and_a_locked_outfit_survives_randomize() {
+    let dir = temp_dir("starters");
+    let studio = open(&dir).await;
+    let catalog = domain::wardrobe::catalog();
+    let expected = catalog.starters.len() + catalog.props.len();
+    assert_eq!(studio.seed_starters(&ctx()).await.unwrap(), expected);
+    assert_eq!(
+        studio.seed_starters(&ctx()).await.unwrap(),
+        0,
+        "seeding is idempotent"
+    );
+
+    let starters = studio.list(&Filter::default(), false).await.unwrap();
+    assert_eq!(starters.len(), expected);
+    let courier = starters
+        .iter()
+        .find(|view| view.asset.slug == "kurir")
+        .unwrap();
+    assert!(courier.asset.template && courier.asset.version == 1);
+    let look = courier
+        .asset
+        .character
+        .as_ref()
+        .unwrap()
+        .look
+        .as_ref()
+        .unwrap();
+    assert_eq!(look.wear["prop"].part, "parcel");
+    let gate = studio.validate(&courier.asset.id).await.unwrap();
+    assert_eq!(codes(&gate, Severity::Error), Vec::<&str>::new());
+
+    // A copy keeps the figure. With the outfit locked, randomize changes other things only.
+    let new = NewAsset {
+        asset_type: AssetType::Character,
+        name: "Kurir Pagi".into(),
+        template_id: Some(courier.asset.id.clone()),
+    };
+    let mut mine = studio.create(&ctx(), new).await.unwrap().asset;
+    assert_eq!(mine.character.as_ref().unwrap().look.as_ref(), Some(look));
+    mine.locks = vec!["outfit".to_string()];
+    let mine = studio
+        .update(&ctx(), &mine.id.clone(), mine)
+        .await
+        .unwrap()
+        .asset;
+    let request = RandomizeRequest {
+        scope: Scope::Unlocked,
+        component: None,
+        seed: Some(31),
+    };
+    let rolled = studio
+        .randomize(&ctx(), &mine.id, request)
+        .await
+        .unwrap()
+        .asset;
+    let before = mine.character.as_ref().unwrap().look.as_ref().unwrap();
+    let after = rolled.character.as_ref().unwrap().look.as_ref().unwrap();
+    assert_eq!(after.wear, before.wear, "the locked outfit did not move");
+    assert_ne!(
+        (&after.skin, &after.expression, &after.pose),
+        (&before.skin, &before.expression, &before.pose)
+    );
+
+    // A starter the user deleted stays deleted.
+    studio.delete(&ctx(), &courier.asset.id).await.unwrap();
+    assert_eq!(studio.seed_starters(&ctx()).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_recipe_creates_a_draft_and_a_wrong_one_creates_nothing() {
+    use domain::manifest::{Look, Model, Piece, Source, Worn};
+    use domain::recipes::Recipe;
+
+    let dir = temp_dir("recipes");
+    let studio = open(&dir).await;
+    let worn = |part: &str| Worn {
+        part: part.to_string(),
+        colors: vec![],
+    };
+    let mut recipe = Recipe {
+        asset_type: "character".into(),
+        name: "Pesumo tentara".into(),
+        brief: "pesumo dengan baju tentara".into(),
+        author: "test-model".into(),
+        look: Some(Look {
+            build: 46,
+            hair: Some(worn("hair-topknot")),
+            wear: [
+                ("top", "field-shirt"),
+                ("bottom", "cargo"),
+                ("hat", "kabuto"),
+            ]
+            .into_iter()
+            .map(|(slot, part)| (slot.to_string(), worn(part)))
+            .collect(),
+            ..Look::default()
+        }),
+        ..Recipe::default()
+    };
+
+    // The helmet is not in the catalogue: nothing is stored, and the issue names the field.
+    let Err(AppError::Validation(issues)) = studio.create_from_recipe(&ctx(), recipe.clone()).await
+    else {
+        panic!("a recipe with an unknown part must be rejected");
+    };
+    assert_eq!(
+        (issues[0].code, issues[0].field.as_str()),
+        ("look_part_unknown", "look.wear.hat")
+    );
+    assert!(
+        studio
+            .list(&Filter::default(), false)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    recipe.look.as_mut().unwrap().wear.remove("hat");
+    let saved = studio
+        .create_from_recipe(&ctx(), recipe.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        (saved.asset.source, saved.asset.version),
+        (Source::Imported, 0)
+    );
+    assert_eq!(
+        saved.asset.prompt_history[0].prompt,
+        "pesumo dengan baju tentara"
+    );
+    assert!(
+        saved
+            .issues
+            .iter()
+            .all(|issue| !issue.code.starts_with("look_"))
+    );
+    // Asked again, the same name gets its own slug, and the asset reads back as its recipe.
+    let again = studio.create_from_recipe(&ctx(), recipe).await.unwrap();
+    assert_ne!(again.asset.slug, saved.asset.slug);
+    let back = studio.recipe_of(&saved.asset.id).await.unwrap();
+    assert_eq!(back.look.unwrap().build, 46);
+
+    // An object is a model; its size, pivot and grip follow from the shape.
+    let boat = Recipe {
+        asset_type: "item".into(),
+        name: "Perahu".into(),
+        model: Some(Model {
+            palette: vec!["#8C4A2B".into()],
+            pieces: vec![Piece {
+                shape: "box".into(),
+                size: [2.0, 0.4, 0.6],
+                at: [0.0, 0.2, 0.0],
+                ..Piece::default()
+            }],
+        }),
+        ..Recipe::default()
+    };
+    let boat = studio.create_from_recipe(&ctx(), boat).await.unwrap();
+    assert_eq!(boat.asset.item.as_ref().unwrap().dimensions.width, 1.7);
+    assert!(
+        !codes(&boat.issues, Severity::Error)
+            .iter()
+            .any(|code| code.starts_with("item_") || code.starts_with("model_"))
+    );
+    assert!(
+        application::recipes::prompt("perahu nelayan", "item")
+            .unwrap()
+            .contains("perahu nelayan")
+    );
+    assert!(application::recipes::prompt("x", "spaceship").is_err());
+}
+
+/// A model that answers from a script, and counts how often it was asked.
+struct Scripted {
+    answers: std::sync::Mutex<Vec<Result<String, String>>>,
+    prompts: std::sync::Mutex<Vec<String>>,
+}
+
+impl Scripted {
+    fn new(answers: Vec<Result<&str, &str>>) -> Self {
+        let answers = answers
+            .into_iter()
+            .rev()
+            .map(|answer| answer.map(str::to_string).map_err(str::to_string))
+            .collect();
+        Self {
+            answers: std::sync::Mutex::new(answers),
+            prompts: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl application::ports::TextModel for Scripted {
+    fn name(&self) -> &str {
+        "scripted-model"
+    }
+
+    async fn complete(&self, prompt: &str) -> application::ports::PortResult<String> {
+        self.prompts.lock().unwrap().push(prompt.to_string());
+        match self.answers.lock().unwrap().pop() {
+            Some(Ok(answer)) => Ok(answer),
+            Some(Err(message)) => Err(application::ports::PortError::Provider(message)),
+            None => Ok("I have nothing more to say.".to_string()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_model_writes_an_asset_and_is_corrected_when_it_is_wrong() {
+    let dir = temp_dir("model");
+    let studio = open(&dir).await;
+    let wrong = r#"Here you go: {"type":"item","name":"Pesumo","author":"someone-else","look":{"build":40,"wear":{"hat":{"part":"kabuto"}}}}"#;
+    let right = r#"```json
+{"type":"character","name":"Pesumo tentara","look":{"build":46,"hair":{"part":"hair-topknot"},"wear":{"top":{"part":"field-shirt"},"bottom":{"part":"cargo"}}}}
+```"#;
+
+    // First answer names a part that does not exist; the model is told so and corrects it.
+    let model = Scripted::new(vec![Ok(wrong), Ok(right)]);
+    let written = studio
+        .create_with_model(&ctx(), &model, "pesumo dengan baju tentara", "character")
+        .await
+        .unwrap();
+    assert_eq!(
+        (written.attempts, written.model.as_str()),
+        (2, "scripted-model")
+    );
+    let asset = &written.saved.asset;
+    // The asked-for type and the answering model win over what the model claimed.
+    assert_eq!(
+        (asset.asset_type, asset.author.as_str()),
+        (AssetType::Character, "scripted-model")
+    );
+    assert_eq!(asset.prompt_history[0].prompt, "pesumo dengan baju tentara");
+    let prompts = model.prompts.lock().unwrap().clone();
+    assert!(
+        prompts[0].contains("Request: pesumo dengan baju tentara")
+            && !prompts[0].contains("Your previous answer")
+    );
+    assert!(prompts[1].contains("Your previous answer"));
+    assert!(prompts[1].contains("- look.wear.hat: look_part_unknown (kabuto)"));
+    assert_eq!(
+        studio.list(&Filter::default(), false).await.unwrap().len(),
+        1
+    );
+
+    // A model that never produces a recipe is stopped after three tries; nothing is stored.
+    let stubborn = Scripted::new(vec![Ok("no"), Ok("still no"), Ok("{ broken"), Ok(right)]);
+    let Err(AppError::Validation(issues)) = studio
+        .create_with_model(&ctx(), &stubborn, "apa saja", "character")
+        .await
+    else {
+        panic!("three unreadable answers must end in an error");
+    };
+    assert_eq!(issues[0].code, "recipe_not_json");
+    assert_eq!(stubborn.prompts.lock().unwrap().len(), 3);
+    assert_eq!(
+        studio.list(&Filter::default(), false).await.unwrap().len(),
+        1
+    );
+
+    // The service's own failure reaches the caller as it is, and an empty brief asks nobody.
+    let down = Scripted::new(vec![Err("Model ini sedang tidak tersedia.")]);
+    let Err(AppError::Provider(message)) = studio
+        .create_with_model(&ctx(), &down, "kurir", "character")
+        .await
+    else {
+        panic!("a provider failure must surface");
+    };
+    assert_eq!(message, "Model ini sedang tidak tersedia.");
+    let idle = Scripted::new(vec![Ok(right)]);
+    assert!(
+        studio
+            .create_with_model(&ctx(), &idle, "  ", "character")
+            .await
+            .is_err()
+    );
+    assert!(idle.prompts.lock().unwrap().is_empty());
+}

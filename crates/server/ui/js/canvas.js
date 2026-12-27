@@ -306,7 +306,7 @@ function compareSide(asset, which, sideKey) {
       variant ? h('p', { class: 'muted', text: changed.length ? t('compare.overrides', { fields: changed.join(', ') }) : t('compare.no_overrides') }) : h('p', { class: 'muted', text: t('compare.base_hint') })));
 }
 
-function candidateTray() {
+export function candidateTray() {
   if (!state.candidates.length) return null;
   return h('section', { class: 'tray', 'aria-label': t('candidates.title') },
     h('div', { class: 'tray-head' }, h('h3', { text: t('candidates.title') }), h('p', { class: 'muted', text: t('candidates.hint') })),
@@ -349,7 +349,7 @@ function sizeHitAreas(root) {
 let deferred = false;
 
 export function renderCanvas() {
-  if (state.mode !== 'assets') return;
+  if (state.mode !== 'assets' || state.shape !== 'board') return;
   if (pointer.dragging) { deferred = true; return; }
   const root = document.getElementById('canvas');
   const focused = document.activeElement?.getAttribute?.('data-key');
@@ -373,7 +373,7 @@ export function renderCanvas() {
 }
 
 export function initCanvas() {
-  on(['asset', 'view', 'mode', 'lang', 'candidates'], renderCanvas);
+  on(['asset', 'view', 'mode', 'lang', 'candidates', 'shape'], renderCanvas);
   on('status', () => document.getElementById('unsaved-badge')?.replaceWith(unsavedBadge()));
   window.addEventListener('gesture-end', () => { if (deferred) { deferred = false; renderCanvas(); } });
   on('assets', () => { if (state.asset?.attachments.length) renderCanvas(); });

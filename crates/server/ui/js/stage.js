@@ -11,6 +11,8 @@ import { t, tOr } from './i18n.js';
 import { api, mediaUrl } from './api.js';
 import { state, on, emit, run, stageDoc, editStage, openStage, refreshStages } from './store.js';
 import { toast, confirmDialog } from './dialogs.js';
+import { spriteUrl } from './studio.js';
+import { wardrobe, subjectOf } from './wardrobe.js';
 import { setStageInspector } from './library.js';
 
 const GRID = 20;
@@ -109,7 +111,36 @@ const warningsOf = (actorId, actionId) => (state.simulation?.warnings || []).fil
 function poseOf(actor) {
   const frame = !editable() && state.simulation?.frames[state.tick];
   const live = frame && frame.actors.find((entry) => entry.actor_id === actor.id);
-  return live ? { x: live.x, y: live.y, rotation: live.rotation, scale: live.scale, animation: live.animation, airborne: live.airborne } : actor.transform;
+  if (!live) return actor.transform;
+  // Which way the actor is travelling, read from the tick before: the figure turns to face it.
+  const before = state.tick > 0 && state.simulation.frames[state.tick - 1]?.actors.find((entry) => entry.actor_id === actor.id);
+  const heading = before ? Math.sign(Math.round((live.x - before.x) * 100)) : 0;
+  return { x: live.x, y: live.y, rotation: live.rotation, scale: live.scale, animation: live.animation, airborne: live.airborne, heading };
+}
+
+// The figure pose that stands for each clip; walk and run alternate two poses as a cycle.
+const CLIP_POSE = { jump: 'cheer', attack: 'point', interact: 'hold' };
+
+/** The picture of an actor or obstacle: drawn live from its figure or model when it has one. */
+function spriteHref(asset, variant, pose) {
+  const subject = !variant && subjectOf(asset); // a variant keeps its own reference image
+  if (subject) {
+    let figurePose = null;
+    let azimuth = 0;
+    if (subject.look) {
+      const clip = pose.airborne ? 'jump' : pose.animation;
+      const step = Math.floor(state.tick / 7) % 2;
+      if (clip === 'walk') figurePose = step ? 'walk' : 'idle';
+      else if (clip === 'run') figurePose = step ? 'run' : 'walk';
+      else figurePose = CLIP_POSE[clip] || null;
+      if (pose.heading) azimuth = pose.heading > 0 ? -55 : 55;
+    }
+    const url = spriteUrl(subject, wardrobe.catalog, { pose: figurePose, azimuth });
+    if (url) return url;
+  }
+  const front = (image) => image.view === 'front';
+  const file = variant?.reference_images.find(front)?.file || asset?.reference_images.find(front)?.file || asset?.thumbnail;
+  return file ? mediaUrl(file) : '';
 }
 
 /* ---------- scene ---------- */
@@ -121,12 +152,12 @@ function sprite(kind, node) {
   const asset = entry?.asset;
   const box = footprint(node).sprite;
   const variant = asset?.variants.find((candidate) => candidate.id === node.variant_id);
-  const file = variant?.reference_images.find((image) => image.view === 'front')?.file || asset?.reference_images.find((image) => image.view === 'front')?.file || asset?.thumbnail;
   const selected = state.stageSelection.includes(node.id);
   const pose = kind === 'actor' ? poseOf(node) : node.transform;
+  const href = spriteHref(asset, variant, pose);
   const group = s('g', { class: `sprite sprite-${kind}${selected ? ' is-selected' : ''}`, transform: transformOf(pose), 'data-hit': kind, 'data-id': node.id, tabindex: 0, role: 'button', 'aria-pressed': String(selected), 'aria-label': t(kind === 'actor' ? 'stage.actor_label' : 'stage.obstacle_label', { name: nodeName(node), x: Math.round(pose.x), y: Math.round(pose.y) }) });
-  add(group, file
-    ? s('image', { href: mediaUrl(file), x: box.x, y: box.y, width: box.width, height: box.height })
+  add(group, href
+    ? s('image', { href, x: box.x, y: box.y, width: box.width, height: box.height })
     : s('g', { class: 'sprite-missing' }, s('rect', { x: box.x, y: box.y, width: box.width, height: box.height, rx: 6 }), s('text', { x: 0, y: box.y + box.height / 2, 'text-anchor': 'middle', text: nodeName(node) })));
   if (kind === 'obstacle') {
     const bounds = node.collision_bounds;
