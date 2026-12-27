@@ -50,7 +50,7 @@ fn claim_slug(taken: &mut Vec<String>, wanted: &str) -> String {
 
 impl<S: Store, F: Files> Studio<S, F> {
     /// The assets a film may cast, with the user's own work ahead of the templates.
-    async fn cast_options(&self) -> AppResult<Vec<(CastOption, String)>> {
+    pub(crate) async fn cast_options(&self) -> AppResult<Vec<(CastOption, String)>> {
         let mut live: Vec<_> = self
             .store
             .assets()

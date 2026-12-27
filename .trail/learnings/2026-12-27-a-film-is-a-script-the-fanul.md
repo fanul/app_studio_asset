@@ -3,7 +3,7 @@ title: A film is a script the model writes and the browser performs live with li
 author: Fanul
 date: 2026-12-27
 branch: main
-cost: { minutes: 47, tokens: 423301 }
+cost: { minutes: 106, tokens: 698230 }
 id: l-f9dc6b8f
 scope: repo
 status: active
@@ -36,6 +36,15 @@ touches:
 - Everything the stage does by itself (waves, wind, clouds, fireflies, camera swing) is a function of the film time alone, so a frame is the same when played, sought or encoded.
 - The telemetry log is written by the server layer, not through a port: use cases return what a job cost, and the model gateway logs each call itself because only it sees the status, the timing and the token counts, also when the call fails.
 - The size of a rendered film is measured, not estimated: the page draws every frame and runs it through the browser's encoder at constant quality, counting bytes and keeping nothing.
+- A long film is written in three kinds of answers, not one: a plan (chapters and the facts each tells), one cast for the whole film, then each chapter's shots against that cast. One answer cannot hold twenty minutes of shots, and a cast fixed up front keeps a guide and the symbols the same from chapter to chapter and stops every chapter inventing its own copy of the same object.
+- A film about real things is written from notes, and the model is held to them: the plan may only use facts from the notes, and a chapter may only say its plan's points. The model arranges and stages; it does not supply facts. After writing, every number and name in the captions is checked against the notes by a script, because "held to" in a prompt is a request, not a guarantee.
+- Facts that accuse a named person, guess at the reason behind a resignation, or exist in one opinion piece only are left out of the notes before the model sees them. Deciding that is editorial work that has to happen before the prompt, not in it.
+- Real, named people are never cast as characters; a caption may name them when the notes do.
+- The writing runs as a background job with a status the page polls. It takes minutes, and a request that long is lost to the first proxy, reload or sleep.
+- Chapters are written three at a time and a chapter that fails three corrections gets one fresh conversation: a conversation that has gone wrong three times rarely recovers, and losing a whole film to one chapter wastes everything already paid for.
+- The player keeps only the current shot's performers in the scene and lets go of the rest past a limit. Holding every performer of 240 shots at once is hundreds of figures and their face textures.
+
+- Answers from the model are asked for as a stream. A plan for twenty minutes took the model three minutes, two of them thinking before the first word, and the gateway cut a plain request at 110 seconds with 504 Gateway Timeout. A stream keeps the connection speaking, so nothing times out while the model thinks.
 
 ## Tried and ruled out
 - Building films on the Stage: the Stage is a flat board of sprites on a tick timeline, with no camera framing, no per-shot backdrop and no crowds. A script needs all three, so films got their own shot model and player.
@@ -44,6 +53,8 @@ touches:
 - Centring the on-screen text with left 50% and a shift: the box may then only be half the screen wide, so every line wrapped early and covered the actors.
 - A sun, moon and stars high in the sky: the camera never looks more than about nine degrees above the horizon, so they were out of every frame.
 - A system-information crate for memory and processor time: one dependency for four numbers, so the readings come from the C library directly.
+- Letting each chapter bring its own cast as recipes: the same flag or arrow would be made a dozen times and the cast limit would be passed by chapter four.
+- Asking the search results' own summaries for facts and stopping there: they disagreed on numbers (the stock index on one day, match records), so a reader went through the articles and marked what differed, and the differing figures were dropped.
 
 ## Watch out
 - A film asked from a real model takes about a minute, far longer than one character. The page says so while it waits; do not shorten the HTTP timeout below that.
@@ -59,3 +70,8 @@ In the code:
 - crates/domain/src/film.rs (sizes, stillness, scenery, effects, stats, render budgets), crates/domain/src/manifest.rs (CastMember.size, Cue.start/end, Shot.scenery/effect/transition)
 - crates/infrastructure/src/telemetry.rs, crates/infrastructure/src/llm.rs (llm.call), crates/server/src/http.rs (/api/v1/telemetry, film.create)
 - crates/server/ui/js/film-stage.js (FilmWorld), crates/server/ui/js/film.js (FilmPlayer, measureRender), crates/server/ui/js/figure.js (buildShroud)
+- The search tool reported events after this model's training cut-off. Nothing here could be checked against memory; the fact sheet says so and names its sources.
+- The job list is in memory. A restart forgets a running job, though the model calls it made are still in the telemetry log.
+
+- crates/domain/src/film_plan.rs (plan, cast and chapter prompts and checks, assemble), crates/application/src/long_films.rs (create_long_film_with_model), crates/server/src/jobs.rs, crates/infrastructure/src/llm.rs (the streamed answer), POST /api/v1/llm/films/long, GET /api/v1/jobs/{id}
+- crates/server/ui/js/film.js (film.long action, chapters in the bar, on-stage management), docs/rekap-indonesia-2026-fakta.md

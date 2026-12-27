@@ -50,6 +50,8 @@ pub struct Written {
 /// One round with the model: what was sent, what came back and what became of it.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct ModelCall {
+    /// What was being written: `script`, `plan`, `cast` or `chapter 3`.
+    pub stage: String,
     pub attempt: u32,
     pub millis: u64,
     pub prompt_chars: usize,
@@ -62,17 +64,35 @@ pub struct ModelCall {
 }
 
 /// Keeps the rounds of one conversation with a model.
-#[derive(Default)]
 pub(crate) struct Rounds {
+    stage: String,
     calls: Vec<ModelCall>,
 }
 
+impl Default for Rounds {
+    fn default() -> Self {
+        Self::staged("script")
+    }
+}
+
 impl Rounds {
+    pub(crate) fn staged(stage: &str) -> Self {
+        Self {
+            stage: stage.to_string(),
+            calls: Vec::new(),
+        }
+    }
+
+    pub(crate) fn into_calls(self) -> Vec<ModelCall> {
+        self.calls
+    }
+
     /// Asks the model once and notes what it cost; the outcome is filled in by `settle`.
     pub(crate) async fn ask<M: TextModel>(&mut self, model: &M, prompt: &str) -> AppResult<String> {
         let started = std::time::Instant::now();
         let answer = model.complete(prompt).await?;
         self.calls.push(ModelCall {
+            stage: self.stage.clone(),
             attempt: self.calls.len() as u32 + 1,
             millis: started.elapsed().as_millis() as u64,
             prompt_chars: prompt.chars().count(),

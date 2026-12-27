@@ -18,6 +18,12 @@ const SETTINGS_FILE: &str = "llm.json";
 const MAX_FIELD_CHARS: usize = 400;
 /// A recipe is a few kilobytes; anything far beyond that is not one.
 const MAX_ANSWER_BYTES: usize = 400_000;
+/// A streamed answer carries each piece wrapped in JSON, and the model's thinking too.
+const MAX_STREAM_BYTES: usize = 16 * 1024 * 1024;
+/// How long one answer may take from the first byte sent to the last received.
+const STREAM_TIMEOUT: Duration = Duration::from_secs(900);
+/// How long the service may say nothing in the middle of an answer.
+const STREAM_IDLE: Duration = Duration::from_secs(120);
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -410,8 +416,15 @@ impl TextModel for ChatModel {
     }
 
     async fn complete(&self, prompt: &str) -> PortResult<Completion> {
-        let request =
-            json!({ "model": self.model, "messages": [{ "role": "user", "content": prompt }] });
+        // The answer is asked for as a stream. A long answer takes minutes, and a
+        // gateway that hears nothing for that long gives up on the connection; a
+        // stream keeps talking the whole time.
+        let request = json!({
+            "model": self.model,
+            "messages": [{ "role": "user", "content": prompt }],
+            "stream": true,
+            "stream_options": { "include_usage": true },
+        });
         let sent = json!({
             "prompt_chars": prompt.chars().count(),
             "prompt_bytes": prompt.len(),
@@ -424,10 +437,11 @@ impl TextModel for ChatModel {
             event
         };
         let started = Instant::now();
-        let response = match self
+        let mut response = match self
             .http
             .post(format!("{}/chat/completions", self.base_url))
             .bearer_auth(&self.api_key)
+            .timeout(STREAM_TIMEOUT)
             .json(&request)
             .send()
             .await
@@ -449,12 +463,46 @@ impl TextModel for ChatModel {
         let status = response.status();
         let first_byte_ms = started.elapsed().as_millis() as u64;
         let limits = rate_limits(response.headers());
-        let body = response.text().await.map_err(unreachable)?;
+
+        // The body arrives in pieces: server-sent events when the service streams, one
+        // JSON document when it does not. Either way a silence longer than
+        // `STREAM_IDLE` ends the wait.
+        let mut body: Vec<u8> = Vec::new();
+        let mut read = Stream::default();
+        let mut stalled = false;
+        loop {
+            match tokio::time::timeout(STREAM_IDLE, response.chunk()).await {
+                Ok(Ok(Some(piece))) => {
+                    body.extend_from_slice(&piece);
+                    if status.is_success() {
+                        read.feed(&piece, started);
+                    }
+                    if body.len() > MAX_STREAM_BYTES {
+                        break;
+                    }
+                }
+                Ok(Ok(None)) => break,
+                Ok(Err(error)) => {
+                    let millis = started.elapsed().as_millis() as u64;
+                    self.log(with(
+                        json!({ "ok": false, "error": "broken_stream", "millis": millis,
+                        "http_status": status.as_u16(), "response_bytes": body.len() }),
+                    ));
+                    return Err(unreachable(error));
+                }
+                Err(_) => {
+                    stalled = true;
+                    break;
+                }
+            }
+        }
         let millis = started.elapsed().as_millis() as u64;
         let received = json!({
             "http_status": status.as_u16(),
             "millis": millis,
             "first_byte_ms": first_byte_ms,
+            "first_token_ms": read.first_token_ms,
+            "streamed": read.events > 0,
             "response_bytes": body.len(),
             "rate_limits": limits,
         });
@@ -464,28 +512,42 @@ impl TextModel for ChatModel {
             event["error"] = json!(reason);
             self.log(event);
         };
+        let body_text = String::from_utf8_lossy(&body);
         if !status.is_success() {
             fail("http_error");
-            return Err(failure(status, &body));
+            return Err(failure(status, &body_text));
         }
-        if body.len() > MAX_ANSWER_BYTES {
+        if stalled {
+            fail("stalled");
+            return Err(provider(
+                "the model service stopped sending before the answer was complete",
+            ));
+        }
+        // A service that ignored the request to stream sent one JSON document.
+        let whole = if read.events == 0 {
+            serde_json::from_str::<Value>(&body_text).ok()
+        } else {
+            None
+        };
+        let text = if read.events > 0 {
+            Some(read.text.clone())
+        } else {
+            whole.as_ref().and_then(answer_text)
+        }
+        .filter(|text| !text.trim().is_empty());
+        let Some(text) = text else {
+            fail("no_text");
+            return Err(provider("the model service sent an answer without text"));
+        };
+        if text.len() > MAX_ANSWER_BYTES {
             fail("answer_too_long");
             return Err(provider(
                 "the model's answer is far too long to be a recipe",
             ));
         }
-        let value = serde_json::from_str::<Value>(&body).ok();
-        let text = value
-            .as_ref()
-            .and_then(answer_text)
-            .filter(|text| !text.trim().is_empty());
-        let Some(text) = text else {
-            fail("no_text");
-            return Err(provider("the model service sent an answer without text"));
-        };
-        let usage = value
-            .as_ref()
-            .and_then(usage_of)
+        let usage = read
+            .usage
+            .or_else(|| whole.as_ref().and_then(usage_of))
             .unwrap_or_else(|| Usage::estimate(prompt, &text));
         let seconds = (millis as f64 / 1000.0).max(0.001);
         let mut event = with(received);
@@ -494,19 +556,79 @@ impl TextModel for ChatModel {
         event["usage"] = json!(usage);
         event["tokens_per_second"] =
             json!((usage.completion_tokens as f64 / seconds * 10.0).round() / 10.0);
-        event["finish_reason"] = value
-            .as_ref()
-            .and_then(|value| value.pointer("/choices/0/finish_reason"))
-            .cloned()
+        event["finish_reason"] = read
+            .finish_reason
+            .or_else(|| {
+                whole
+                    .as_ref()
+                    .and_then(|value| value.pointer("/choices/0/finish_reason").cloned())
+            })
             .unwrap_or(Value::Null);
         // The model that actually answered, which a gateway may have swapped.
-        event["served_by"] = value
-            .as_ref()
-            .and_then(|value| value.get("model"))
-            .cloned()
+        event["served_by"] = read
+            .served_by
+            .or_else(|| whole.as_ref().and_then(|value| value.get("model").cloned()))
             .unwrap_or(Value::Null);
         self.log(event);
         Ok(Completion { text, usage })
+    }
+}
+
+/// An answer as it arrives in server-sent events: `data: {json}` lines, each carrying a
+/// piece of the text, and a last one carrying the token counts.
+#[derive(Default)]
+struct Stream {
+    pending: Vec<u8>,
+    text: String,
+    events: u32,
+    usage: Option<Usage>,
+    finish_reason: Option<Value>,
+    served_by: Option<Value>,
+    first_token_ms: Option<u64>,
+}
+
+impl Stream {
+    fn feed(&mut self, piece: &[u8], started: Instant) {
+        self.pending.extend_from_slice(piece);
+        // Events end at a line break; a piece may stop in the middle of one.
+        while let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=end).collect();
+            let line = String::from_utf8_lossy(&line);
+            let Some(data) = line.trim().strip_prefix("data:") else {
+                continue;
+            };
+            let data = data.trim();
+            if data == "[DONE]" {
+                continue;
+            }
+            let Ok(event) = serde_json::from_str::<Value>(data) else {
+                continue;
+            };
+            self.events += 1;
+            if let Some(piece) = event
+                .pointer("/choices/0/delta/content")
+                .and_then(Value::as_str)
+                && !piece.is_empty()
+            {
+                if self.first_token_ms.is_none() {
+                    self.first_token_ms = Some(started.elapsed().as_millis() as u64);
+                }
+                self.text.push_str(piece);
+            }
+            if let Some(reason) = event.pointer("/choices/0/finish_reason")
+                && !reason.is_null()
+            {
+                self.finish_reason = Some(reason.clone());
+            }
+            if let Some(usage) = usage_of(&event) {
+                self.usage = Some(usage);
+            }
+            if self.served_by.is_none()
+                && let Some(model) = event.get("model")
+            {
+                self.served_by = Some(model.clone());
+            }
+        }
     }
 }
 
@@ -533,6 +655,31 @@ mod tests {
         ] {
             assert!(checked_base_url(bad).is_err(), "{bad} should be rejected");
         }
+    }
+
+    #[test]
+    fn a_streamed_answer_is_put_together_from_its_events() {
+        let started = Instant::now();
+        let mut stream = Stream::default();
+        // Pieces arrive split anywhere, even in the middle of a line.
+        let body = concat!(
+            "data: {\"model\":\"m-1\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"title\\\":\"}}]}\n\n",
+            ": keep-alive\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\" \\\"Awan\\\"}\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":7,\"total_tokens\":19}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let (head, tail) = body.as_bytes().split_at(137);
+        stream.feed(head, started);
+        stream.feed(tail, started);
+        assert_eq!(stream.text, "{\"title\": \"Awan\"}");
+        assert_eq!(stream.events, 5);
+        assert_eq!(stream.usage.unwrap().total_tokens, 19);
+        assert_eq!(stream.finish_reason, Some(json!("stop")));
+        assert_eq!(stream.served_by, Some(json!("m-1")));
+        assert!(stream.first_token_ms.is_some());
     }
 
     #[test]

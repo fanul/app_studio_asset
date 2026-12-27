@@ -46,6 +46,13 @@ const EASES = {
 // Motions that move the whole thing rather than its limbs, so anything can have them.
 const WHOLE_BODY = new Set(['float', 'spin', 'sway', 'pulse', 'shake', 'hop', 'flicker']);
 const FADE_SECONDS = 0.35;
+// A film of this many shots or fewer has everyone built before the first frame; a longer
+// one builds its performers as their shots come, and lets go of those it is not using
+// once it holds more than KEEP_PERFORMERS.
+const PREBUILD_SHOTS = 40;
+const KEEP_PERFORMERS = 70;
+// How long a chapter's title stays on screen when the chapter starts.
+const CHAPTER_TITLE_SECONDS = 2.8;
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
 const lerp = (a, b, p) => a + (b - a) * p;
 const smooth = (p) => p * p * (3 - 2 * p);
@@ -95,6 +102,8 @@ export class FilmPlayer {
     this.world = new FilmWorld(this.scene);
     this.camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.1, 700);
     this.actors = new Map();
+    this.onStage = new Set();
+    this.shown = -1;
     this.film = null;
     this.starts = [];
     this.duration = 0;
@@ -123,6 +132,8 @@ export class FilmPlayer {
   load(film, subjects, catalog) {
     for (const actor of this.actors.values()) { this.scene.remove(actor.root); actor.dispose(); }
     this.actors.clear();
+    this.onStage = new Set();
+    this.shown = -1;
     this.film = film;
     this.subjects = subjects;
     this.catalog = catalog;
@@ -131,9 +142,10 @@ export class FilmPlayer {
     this.starts = [];
     this.duration = 0;
     for (const shot of film?.shots || []) { this.starts.push(this.duration); this.duration += shot.seconds; }
-    // Everyone is built before the first frame, so nothing hitches when a shot starts.
+    // In a short film everyone is built before the first frame, so nothing hitches when
+    // a shot starts. A long film would hold hundreds of figures at once that way.
     const started = performance.now();
-    for (const shot of film?.shots || []) this.eachPerformer(shot, (cue, nth, copy) => this.actor(cue.cast, cue.expression, `${nth}:${copy}`));
+    if ((film?.shots.length || 0) <= PREBUILD_SHOTS) for (const shot of film.shots) this.eachPerformer(shot, (cue, nth, copy) => this.actor(cue.cast, cue.expression, `${nth}:${copy}`));
     this.built = { ms: Math.round(performance.now() - started), actors: this.actors.size };
     this.frames = [];
     this.pause();
@@ -186,9 +198,18 @@ export class FilmPlayer {
     root.traverse((node) => { if (node.isMesh) node.castShadow = true; });
     root.visible = false;
     actor = { root, figure, look: subject.look || null, tall: Math.max(0.05, tall), dispose };
-    this.scene.add(root);
     this.actors.set(key, actor);
     return actor;
+  }
+
+  /** The chapter playing at `time` and when it began, or null in a film without chapters. */
+  chapterAt(time) {
+    const chapters = this.film?.chapters || [];
+    if (!chapters.length) return null;
+    const shot = this.shotAt(time);
+    let index = 0;
+    while (index < chapters.length - 1 && shot >= chapters[index + 1].shot) index += 1;
+    return { index, title: chapters[index].title, start: this.starts[chapters[index].shot] || 0 };
   }
 
   shotAt(time) {
@@ -208,7 +229,7 @@ export class FilmPlayer {
 
   performCue(shot, cue, nth, copy, progress) {
     const actor = this.actor(cue.cast, cue.expression, `${nth}:${copy}`);
-    if (!actor) return;
+    if (!actor) return null;
     const copies = Math.max(1, cue.copies || 1);
     const to = cue.to || cue.from;
     const start = clamp01(cue.start || 0);
@@ -280,16 +301,26 @@ export class FilmPlayer {
     root.scale.set(Math.max(scale * stretchXZ, 0.0001), Math.max(scale * stretchY, 0.0001), Math.max(scale * stretchXZ, 0.0001));
     root.rotation.set(0, turn * DEG, lean);
     root.visible = scale > 0.01;
+    return actor;
   }
 
   draw() {
     const film = this.film;
-    for (const actor of this.actors.values()) actor.root.visible = false;
     const index = film?.shots.length ? this.shotAt(this.time) : -1;
     const shot = index < 0 ? { backdrop: 'day', cues: [], seconds: 1 } : film.shots[index];
     const progress = index < 0 ? 0 : clamp01((this.time - this.starts[index]) / shot.seconds);
     this.world.show(shot);
-    this.eachPerformer(shot, (cue, nth, copy) => this.performCue(shot, cue, nth, copy, progress));
+    // Only who is in this shot is on the stage; everyone else is out of the scene, so a
+    // film with a large cast costs no more per frame than its busiest shot.
+    const staged = new Set();
+    this.eachPerformer(shot, (cue, nth, copy) => { const actor = this.performCue(shot, cue, nth, copy, progress); if (actor) staged.add(actor); });
+    for (const actor of this.onStage) if (!staged.has(actor)) this.scene.remove(actor.root);
+    for (const actor of staged) if (!actor.root.parent) this.scene.add(actor.root);
+    this.onStage = staged;
+    if (index !== this.shown) {
+      this.shown = index;
+      if (this.actors.size > KEEP_PERFORMERS) for (const [key, actor] of this.actors) if (!staged.has(actor)) { actor.dispose(); this.actors.delete(key); }
+    }
 
     const camera = shot.camera || {};
     const target = camera.at || [0, 1.5, 0];
@@ -376,7 +407,7 @@ export class FilmPlayer {
       geometries: info.memory.geometries,
       textures: info.memory.textures,
       shader_programs: info.programs?.length || 0,
-      actors: this.built.actors,
+      actors: Math.max(this.built.actors, this.actors.size),
       build_ms: this.built.ms,
       canvas_width: size.x,
       canvas_height: size.y,
@@ -493,7 +524,9 @@ const films = () => state.catalog.filter((view) => view.asset.film).map((view) =
 let player = null;
 let screen = null;
 // The parts of the screen that change while a film plays; updated in place, never re-rendered.
-const live = { caption: null, time: null, fill: null, toggle: null, shots: [], rows: [] };
+// `parts` are the buttons of the bar under the screen: chapters in a long film, shots
+// otherwise. `partStarts` is when each begins.
+const live = { caption: null, chapter: null, time: null, fill: null, toggle: null, parts: [], partStarts: [], part: -1, rows: [] };
 
 function onTime(time, playing) {
   const film = filmOf();
@@ -516,10 +549,24 @@ function onTime(time, playing) {
     live.toggle.setAttribute('aria-label', t(playing ? 'film.pause' : 'film.play'));
     live.toggle.setAttribute('title', t(playing ? 'film.pause' : 'film.play'));
   }
-  [...live.shots, ...live.rows].forEach((element, at) => {
-    const current = at % film.shots.length === index;
-    if (current) element.setAttribute('aria-current', 'true'); else element.removeAttribute('aria-current');
-  });
+  const mark = (element, current) => { if (current) element.setAttribute('aria-current', 'true'); else element.removeAttribute('aria-current'); };
+  let part = 0;
+  while (part < live.partStarts.length - 1 && time >= live.partStarts[part + 1]) part += 1;
+  live.parts.forEach((element, at) => mark(element, at === part));
+  // In a long film the bar is wider than its track: keep the part that is playing in view.
+  if (part !== live.part) {
+    live.part = part;
+    const [now, track] = [live.parts[part], live.parts[part]?.closest('.film-track')];
+    if (track && track.scrollWidth > track.clientWidth) track.scrollLeft = now.offsetLeft - (track.clientWidth - now.offsetWidth) / 2;
+  }
+  live.rows.forEach((element, at) => mark(element, at === index));
+  // A chapter announces itself for a moment when it starts.
+  const chapter = player.chapterAt(time);
+  if (live.chapter) {
+    const announce = !!chapter && time - chapter.start < CHAPTER_TITLE_SECONDS;
+    if (announce) live.chapter.replaceChildren(h('span', { class: 'film-chapter-number', text: String(chapter.index + 1) }), h('span', { text: chapter.title }));
+    live.chapter.classList.toggle('is-on', announce);
+  }
 }
 
 /** Playback stopped: what it took goes to the telemetry log, if there was enough of it to say anything. */
@@ -546,7 +593,8 @@ function loadFilm() {
 function ensureScreen() {
   if (screen) return;
   live.caption = h('p', { class: 'film-caption', hidden: true });
-  screen = h('div', { class: 'film-screen' }, live.caption);
+  live.chapter = h('p', { class: 'film-chapter' });
+  screen = h('div', { class: 'film-screen' }, live.chapter, live.caption);
   try { player = new FilmPlayer(screen, { onTime, onStop }); } catch (error) { console.error(error); player = null; }
 }
 
@@ -567,12 +615,19 @@ function renderScreen() {
   live.toggle = h('button', { class: 'btn btn-primary btn-icon film-toggle', type: 'button', disabled: !film, 'aria-label': t('film.play'), title: t('film.play'), dataset: { playing: 'false' }, onClick: () => run('film.toggle') }, icon('play', 22));
   live.time = h('span', { class: 'film-time', text: t('film.time', { now: clock(0), total: clock(0) }) });
   live.fill = h('span', { class: 'film-fill' });
-  let start = 0;
-  live.shots = (film?.shots || []).map((shot, index) => {
-    const from = start;
-    start += shot.seconds;
-    const label = t('film.shot_label', { n: index + 1, from: clock(from), to: clock(start), caption: shot.caption });
-    return h('button', { class: 'film-shot', type: 'button', style: { 'flex-grow': String(shot.seconds) }, 'aria-label': label, title: label, onClick: () => run('film.seek', from) }, String(index + 1));
+  const starts = [];
+  let total = 0;
+  for (const shot of film?.shots || []) { starts.push(total); total += shot.seconds; }
+  // A long film is stepped through by chapter: two hundred shot buttons help nobody.
+  const chapters = film?.chapters || [];
+  const parts = chapters.length
+    ? chapters.map((chapter, index) => ({ from: starts[chapter.shot], to: index + 1 < chapters.length ? starts[chapters[index + 1].shot] : total, key: 'film.chapter_label', text: chapter.title }))
+    : (film?.shots || []).map((shot, index) => ({ from: starts[index], to: starts[index] + shot.seconds, key: 'film.shot_label', text: shot.caption }));
+  live.partStarts = parts.map((part) => part.from);
+  live.part = -1;
+  live.parts = parts.map((part, index) => {
+    const label = t(part.key, { n: index + 1, from: clock(part.from), to: clock(part.to), caption: part.text });
+    return h('button', { class: 'film-shot', type: 'button', style: { 'flex-grow': String(part.to - part.from) }, 'aria-label': label, title: label, onClick: () => run('film.seek', part.from) }, String(index + 1));
   });
   add(root,
     h('div', { class: 'film-stage' }, screen),
@@ -580,7 +635,8 @@ function renderScreen() {
       live.toggle,
       h('button', { class: 'btn btn-light btn-icon', type: 'button', disabled: !film, 'aria-label': t('film.restart'), title: t('film.restart'), onClick: () => run('film.seek', 0) }, icon('restart', 20)),
       live.time,
-      h('div', { class: 'film-track' }, h('div', { class: 'film-shots' }, live.shots), h('span', { class: 'film-progress', 'aria-hidden': 'true' }, live.fill))));
+      // The parts and the line under them scroll together when there are more parts than fit.
+      h('div', { class: 'film-track' }, h('div', { class: 'film-rail' }, h('div', { class: 'film-shots' }, live.parts), h('span', { class: 'film-progress', 'aria-hidden': 'true' }, live.fill)))));
 
   loadFilm();
   if (asset) onTime(0, false);
@@ -609,6 +665,20 @@ function ideaForm() {
       h('div', { class: 'field' }, h('span', { class: 'label', text: t('film.answer') }), answer),
       h('button', { class: `btn ${ready ? 'btn-secondary' : 'btn-primary'}`, type: 'button', onClick: () => run('film.paste') }, icon('plus', 18), h('span', { text: t('film.make_from_script') }))));
   manual.addEventListener('toggle', () => { if (manual.open) state.folds.add('film.manual'); else state.folds.delete('film.manual'); });
+  const [minutesId, notesId] = [uid('minutes'), uid('notes')];
+  const minutes = h('input', { id: minutesId, type: 'number', min: 2, max: 30, step: 1, value: String(draft.minutes), inputmode: 'numeric', onInput: () => { draft.minutes = Math.max(2, Math.min(30, Math.round(Number(minutes.value) || 2))); } });
+  const notes = h('textarea', { id: notesId, rows: 6, maxlength: 16000, value: draft.notes, placeholder: t('film.notes_placeholder'), onInput: () => { draft.notes = notes.value; } });
+  const long = h('details', { class: 'fold', open: state.folds.has('film.long') || draft.longBusy },
+    h('summary', { class: 'fold-head' }, h('span', { text: t('film.long') }), icon('chevron', 18)),
+    h('div', { class: 'fold-body' },
+      h('p', { class: 'hint', text: t('film.long_hint') }),
+      h('div', { class: 'field' }, h('label', { for: minutesId, text: t('film.minutes') }), minutes),
+      h('div', { class: 'field' }, h('label', { for: notesId, text: t('film.notes') }), notes, h('p', { class: 'hint', text: t('film.notes_hint') })),
+      ready
+        ? h('button', { class: 'btn btn-primary btn-wide', type: 'button', disabled: draft.longBusy, onClick: () => { if (!needIdea()) run('film.long'); } }, icon('play_animation', 18), h('span', { text: t(draft.longBusy ? 'film.writing' : 'film.long_write', { model: llm.status.model || t('llm.no_model') }) }))
+        : h('p', { class: 'hint', text: t('film.no_model') }),
+      h('p', { class: 'llm-note', id: 'film-long-status', role: 'status', 'aria-busy': String(draft.longBusy) }, draft.longNote ? h('span', { text: draft.longNote }) : null)));
+  long.addEventListener('toggle', () => { if (long.open) state.folds.add('film.long'); else state.folds.delete('film.long'); });
   return h('section', { class: 'film-form', 'aria-labelledby': 'film-form-title' },
     h('h3', { class: 'section-title', id: 'film-form-title', text: t('film.new') }),
     h('div', { class: 'field' }, h('label', { for: ideaId, text: t('film.idea') }), idea, h('p', { class: 'hint', text: t('film.idea_hint') })),
@@ -620,6 +690,7 @@ function ideaForm() {
     ready ? null : h('button', { class: 'btn btn-secondary btn-wide', type: 'button', onClick: () => run('recipe.open', '') }, icon('generate', 18), h('span', { text: t('film.connect') })),
     h('p', { class: 'llm-note', role: 'status', 'aria-busy': String(draft.busy) }, draft.note ? h('span', { text: draft.note }) : null),
     draft.issues.length ? h('ul', { class: 'issues' }, draft.issues.slice(0, 8).map((issue) => h('li', { class: 'issue is-error' }, icon('error', 18), h('span', { class: 'row-main' }, h('strong', { text: issueText(issue) }), h('span', { class: 'muted', text: issue.field }))))) : null,
+    long,
     manual);
 }
 
@@ -629,14 +700,16 @@ function script() {
   if (!film) return null;
   let start = 0;
   live.rows = [];
-  const rows = film.shots.map((shot, index) => {
+  const opens = new Map((film.chapters || []).map((chapter, index) => [chapter.shot, [index + 1, chapter.title]]));
+  const rows = film.shots.flatMap((shot, index) => {
     const from = start;
     start += shot.seconds;
     const row = h('button', { class: 'script-shot', type: 'button', onClick: () => run('film.seek', from) },
       h('span', { class: 'script-time', text: clock(from) }),
       h('span', { class: 'script-text' }, h('strong', { text: shot.caption || t('film.no_caption') }), shot.picture ? h('span', { class: 'muted', text: shot.picture }) : null));
     live.rows.push(row);
-    return h('li', {}, row);
+    const chapter = opens.get(index);
+    return [chapter ? h('li', { class: 'script-chapter' }, h('span', { class: 'script-chapter-number', text: String(chapter[0]) }), h('span', { text: chapter[1] })) : null, h('li', {}, row)];
   });
   const cast = film.cast.map((member) => state.catalog.find((view) => view.asset.id === member.asset_id)?.asset).filter(Boolean);
   return [
@@ -644,7 +717,7 @@ function script() {
       h('h3', { class: 'section-title', id: 'film-script-title', text: t('film.script') }),
       h('p', { class: 'script-title', text: asset.name }),
       film.logline ? h('p', { class: 'script-logline', text: film.logline }) : null,
-      h('p', { class: 'hint', text: t('film.script_meta', { seconds: Math.round(start), shots: film.shots.length, author: asset.author }) }),
+      h('p', { class: 'hint', text: t(film.chapters?.length ? 'film.script_meta_long' : 'film.script_meta', { seconds: Math.round(start), length: clock(start), chapters: film.chapters?.length || 0, shots: film.shots.length, author: asset.author }) }),
       h('ol', { class: 'script-shots' }, rows)),
     h('section', { 'aria-labelledby': 'film-cast-title' },
       h('h3', { class: 'section-title', id: 'film-cast-title', text: t('film.cast') }),
@@ -663,6 +736,12 @@ function bytes(value) {
   return `${number(amount, unit ? 1 : 0)} ${units[unit]}`;
 }
 const seconds = (ms) => t('telemetry.seconds', { n: number(ms / 1000, 1) });
+/** What a call to the model was for, in the page's language: the plan, the cast, chapter 3. */
+function stageName(stage) {
+  if (!stage || stage === 'script') return '';
+  const chapter = /^chapter (\d+)$/.exec(stage);
+  return `${chapter ? t('telemetry.stage_chapter', { n: chapter[1] }) : t(`telemetry.stage_${stage}`)}: `;
+}
 const facts = (rows) => h('dl', { class: 'facts' }, rows.filter(Boolean).flatMap(([label, value]) => [h('dt', { text: label }), h('dd', { text: String(value) })]));
 
 /** What the open film cost to write, to store and to play, and how large it would be as a video file. */
@@ -680,7 +759,7 @@ function telemetry() {
   const writing = made
     ? [facts([
       row('telemetry.model', made.model),
-      row('telemetry.attempts', number(made.attempts)),
+      row(made.long ? 'telemetry.calls' : 'telemetry.attempts', number(made.attempts)),
       row('telemetry.tokens_in', number(usage.prompt_tokens)),
       row('telemetry.tokens_out', number(usage.completion_tokens)),
       usage.reasoning_tokens ? row('telemetry.tokens_reasoning', number(usage.reasoning_tokens)) : null,
@@ -690,12 +769,13 @@ function telemetry() {
       row('telemetry.speed', t('telemetry.tokens_per_second', { n: number(made.tokens_per_second, 1) })),
     ]),
     usage.estimated ? h('p', { class: 'hint', text: t('telemetry.estimated') }) : null,
-    made.calls.length > 1 ? h('ol', { class: 'telemetry-calls' }, made.calls.map((call) => h('li', { text: t(`telemetry.call_${call.outcome}`, { tokens: number(call.usage.total_tokens), time: seconds(call.millis), issues: [...new Set(call.issues)].slice(0, 4).join(', ') }) }))) : null]
+    made.calls.length > 1 ? h('ol', { class: 'telemetry-calls' }, made.calls.map((call) => h('li', { text: `${stageName(call.stage)}${t(`telemetry.call_${call.outcome}`, { tokens: number(call.usage.total_tokens), time: seconds(call.millis), issues: [...new Set(call.issues)].slice(0, 4).join(', ') })}` }))) : null]
     : [h('p', { class: 'hint', text: t('telemetry.no_writing') })];
 
   const film = seen?.film;
   const content = film ? facts([
     row('telemetry.duration', seconds(film.seconds * 1000)),
+    seen.chapters ? row('telemetry.chapters', number(seen.chapters)) : null,
     row('telemetry.shots', number(film.shots)),
     row('telemetry.cues', t('telemetry.cues_moving', { n: number(film.cues), moving: number(film.moving_cues) })),
     row('telemetry.cast', number(film.cast)),
@@ -861,6 +941,43 @@ export function filmActions({ guarded }) {
         failed(error, model);
       }
       draft.busy = false;
+      emit('film-panel');
+    },
+    // A long film is written in the background; the page asks how it is going.
+    'film.long': async () => {
+      const draft = state.film;
+      const model = state.llm.status?.model;
+      if (draft.longBusy) return;
+      if (!model) { draft.longNote = t('llm.choose_model'); run('recipe.open', ''); return; }
+      Object.assign(draft, { longBusy: true, issues: [], note: '', longNote: t('film.long_start', { model }) });
+      state.folds.add('film.long');
+      emit('film-panel');
+      try {
+        const { job } = await api.post('/llm/films/long', { idea: draft.idea, seconds: draft.minutes * 60, notes: draft.notes });
+        for (;;) {
+          await new Promise((resolve) => { setTimeout(resolve, 2500); });
+          const seen = await api.get(`/jobs/${job}`);
+          if (seen.finished) {
+            if (seen.result) {
+              draft.longNote = t('film.long_done', { model: seen.result.model, name: seen.result.asset.name, tokens: number(seen.result.usage.total_tokens), time: clock(seen.elapsed_ms / 1000) });
+              draft.longBusy = false;
+              sound('save');
+              await adopt(seen.result);
+            } else {
+              failed(seen.error, model);
+              [draft.longNote, draft.note] = [draft.note, ''];
+            }
+            break;
+          }
+          draft.longNote = t(`film.long_stage_${seen.stage}`, { done: seen.done, total: seen.total, tokens: number(seen.tokens), time: clock(seen.elapsed_ms / 1000) });
+          const status = $('#film-long-status');
+          if (status) status.replaceChildren(h('span', { text: draft.longNote }));
+        }
+      } catch (error) {
+        failed(error, model);
+        [draft.longNote, draft.note] = [draft.note, ''];
+      }
+      draft.longBusy = false;
       emit('film-panel');
     },
     'film.prompt': () => guarded(async () => {

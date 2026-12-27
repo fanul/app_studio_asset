@@ -54,7 +54,7 @@ function renderHeader() {
     // A film has nothing to undo or save: it is written whole and played.
     const film = state.film.asset;
     add(title, film
-      ? [h('h1', { text: film.name }), h('span', { class: 'muted', text: t('film.title_meta', { seconds: Math.round(film.film.shots.reduce((sum, shot) => sum + shot.seconds, 0)), shots: film.film.shots.length }) })]
+      ? [h('h1', { text: film.name }), h('span', { class: 'muted', text: t(film.film.chapters?.length ? 'film.title_meta_long' : 'film.title_meta', { seconds: Math.round(film.film.shots.reduce((sum, shot) => sum + shot.seconds, 0)), minutes: Math.round(film.film.shots.reduce((sum, shot) => sum + shot.seconds, 0) / 60), chapters: film.film.chapters?.length || 0, shots: film.film.shots.length }) })]
       : h('h1', { class: 'muted', text: t('film.none_open') }));
     add(clear($('#header-actions')), h('button', { class: 'btn btn-light btn-icon', type: 'button', 'aria-pressed': String(prefs.sound), 'aria-label': t(prefs.sound ? 'header.sound_on' : 'header.sound_off'), title: t(prefs.sound ? 'header.sound_on' : 'header.sound_off'), onClick: () => run('sound.toggle') }, icon(prefs.sound ? 'sound' : 'mute', 20)));
     return;

@@ -146,18 +146,22 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--inset); 
 .film-caption { position: absolute; left: 5%; right: 5%; bottom: 4.5%; width: fit-content; margin-inline: auto; padding: 0.3em 0.75em; border-radius: var(--radius-md); background: var(--ink); color: #fffbf0; font: 600 clamp(13px, 2.85cqw, 32px)/1.22 var(--display); letter-spacing: -0.01em; text-align: center; text-wrap: balance; }
 .film-caption { transition: opacity 200ms, translate 200ms; }
 .film-caption.is-new { opacity: 0; translate: 0 10px; transition: none; }
+.film-chapter { position: absolute; left: 4%; top: 6%; display: flex; align-items: center; gap: 0.6em; max-width: 80%; padding: 0.35em 0.8em 0.35em 0.4em; border-radius: var(--radius-md); background: var(--ink); color: #fffbf0; font: 600 clamp(12px, 2.4cqw, 26px)/1.2 var(--display); opacity: 0; transition: opacity 250ms; pointer-events: none; }
+.film-chapter.is-on { opacity: 1; }
+.film-chapter-number { min-width: 1.7em; padding: 0.15em 0.4em; border-radius: var(--radius-sm); background: var(--sun); color: var(--ink); text-align: center; }
 .film-shade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 .film-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--text); }
 .film-empty h1 { font: 600 28px/1.15 var(--display); letter-spacing: -0.02em; }
 .film-empty p { max-width: 44ch; color: var(--muted); }
 .film-bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 16px 14px; color: #fffbf0; }
 .film-time { min-width: 92px; font-size: 13px; font-weight: 600; }
-.film-track { position: relative; flex: 1; min-width: 0; }
-.film-shots { display: flex; gap: 3px; overflow-x: auto; }
+.film-track { flex: 1; min-width: 0; overflow-x: auto; }
+.film-rail { display: inline-flex; flex-direction: column; gap: 4px; min-width: 100%; vertical-align: top; }
+.film-shots { display: flex; gap: 3px; }
 .film-shot { min-width: var(--hit); min-height: var(--hit); flex-basis: 0; padding: 0; border: 2px solid transparent; border-radius: var(--radius-sm); background: #4a4132; color: #fffbf0; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 150ms; }
 .film-shot:hover { background: #63583f; }
 .film-shot[aria-current="true"] { background: var(--sun); color: var(--ink); border-color: #fffbf0; }
-.film-progress { position: absolute; left: 0; right: 0; bottom: -7px; height: 4px; border-radius: 2px; background: #4a4132; pointer-events: none; }
+.film-progress { display: block; height: 4px; border-radius: 2px; background: #4a4132; pointer-events: none; }
 .film-fill { display: block; height: 100%; border-radius: 2px; background: var(--sun); }
 .film .film-toggle { border-color: #fffbf0; }
 .film :focus-visible { outline-color: #fffbf0; }
@@ -169,6 +173,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--inset); 
 .script-shot { width: 100%; min-height: var(--hit); display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 10px; border: 2px solid transparent; border-left: 4px solid var(--border-strong); border-radius: var(--radius-md); background: var(--inset); text-align: left; cursor: pointer; transition: background-color 150ms; }
 .script-shot:hover { background: var(--inset-strong); }
 .script-shot[aria-current="true"] { background: var(--accent-soft); border-color: var(--ink); }
+.script-chapter { display: flex; align-items: center; gap: 8px; margin-top: 12px; font: 600 14px/1.3 var(--display); }
+.script-chapter:first-child { margin-top: 0; }
+.script-chapter-number { min-width: 26px; padding: 2px 6px; border-radius: var(--radius-sm); background: var(--ink); color: #fffbf0; font-size: 12px; text-align: center; }
 .script-time { font: 600 12px/1.6 var(--mono); color: var(--muted); }
 .script-shot[aria-current="true"] .script-time { color: var(--ink); }
 .script-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

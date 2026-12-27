@@ -8,6 +8,7 @@ pub mod error;
 pub mod export;
 pub mod films;
 pub mod generation;
+pub mod long_films;
 pub mod mock_provider;
 pub mod ports;
 pub mod recipes;

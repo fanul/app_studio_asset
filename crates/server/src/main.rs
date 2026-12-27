@@ -2,6 +2,7 @@
 //! application services and serves the HTTP API and the UI.
 
 mod http;
+mod jobs;
 mod ui;
 
 use application::{Ctx, Studio};

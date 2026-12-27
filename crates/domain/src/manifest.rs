@@ -393,13 +393,23 @@ pub struct CastMember {
     pub size: f64,
 }
 
-/// A short film: a cast of library assets and a list of shots played one after another.
+/// A film: a cast of library assets and a list of shots played one after another.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Film {
     pub logline: String,
     pub cast: Vec<CastMember>,
     pub shots: Vec<Shot>,
+    /// The parts of a long film, in order. Empty for a film of one piece.
+    pub chapters: Vec<FilmChapter>,
+}
+
+/// One part of a long film: its title and the index of its first shot.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct FilmChapter {
+    pub title: String,
+    pub shot: usize,
 }
 
 /// What the modular figure looks like. It holds catalogue ids only, so a look stays

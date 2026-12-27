@@ -11,7 +11,9 @@
 //! answers the hook), adapted to a film with captions instead of a voice.
 
 use crate::assets;
-use crate::manifest::{Asset, AssetType, CastMember, Cue, Film, PromptRecord, Shot, Source};
+use crate::manifest::{
+    Asset, AssetType, CastMember, Cue, Film, FilmChapter, PromptRecord, Shot, Source,
+};
 use crate::recipes::{self, Recipe, issue};
 use crate::validation::Issue;
 use crate::wardrobe;
@@ -55,11 +57,11 @@ pub const OBJECT_MOTIONS: [&str; 7] = ["float", "spin", "sway", "pulse", "shake"
 pub const MAX_SCENERY: usize = 6;
 pub const MIN_CAST_SIZE: f64 = 0.03;
 pub const MAX_CAST_SIZE: f64 = 40.0;
-pub const MAX_SHOTS: usize = 24;
+pub const MAX_SHOTS: usize = 480;
 pub const MIN_SHOT_SECONDS: f64 = 1.5;
 pub const MAX_SHOT_SECONDS: f64 = 12.0;
-pub const MAX_FILM_SECONDS: f64 = 180.0;
-pub const MAX_CAST: usize = 12;
+pub const MAX_FILM_SECONDS: f64 = 1800.0;
+pub const MAX_CAST: usize = 16;
 pub const MAX_CUES: usize = 14;
 pub const MAX_COPIES: u32 = 24;
 /// The stage a camera can see: nothing is placed further out than this.
@@ -150,6 +152,24 @@ pub fn issues(film: &Film) -> Vec<FilmIssue> {
             "film.shots".into(),
             format!("{:.1}", duration(film)),
         );
+    }
+    let mut after = 0;
+    for (index, chapter) in film.chapters.iter().enumerate() {
+        // Chapters go forward through the shots, and the first one starts the film.
+        let placed = chapter.shot < film.shots.len()
+            && (if index == 0 {
+                chapter.shot == 0
+            } else {
+                chapter.shot > after
+            });
+        if !placed || chapter.title.trim().is_empty() {
+            report(
+                "film_chapters_invalid",
+                format!("film.chapters.{index}"),
+                chapter.shot.to_string(),
+            );
+        }
+        after = chapter.shot;
     }
     for (index, shot) in film.shots.iter().take(MAX_SHOTS).enumerate() {
         let field = |name: &str| format!("film.shots.{index}.{name}");
@@ -288,6 +308,8 @@ pub struct ScriptCast {
     pub recipe: Option<Recipe>,
     /// Its real size on stage in units: see `CastMember::size`.
     pub size: f64,
+    /// What it is for in the film, for whoever writes the shots.
+    pub note: String,
 }
 
 /// A film as it is written, before its cast is resolved to library assets.
@@ -301,6 +323,8 @@ pub struct FilmScript {
     pub brief: String,
     pub cast: Vec<ScriptCast>,
     pub shots: Vec<Shot>,
+    /// The parts of a long film; empty for a film written in one piece.
+    pub chapters: Vec<FilmChapter>,
 }
 
 /// A library asset a film may cast.
@@ -358,8 +382,45 @@ pub fn check(script: &FilmScript, library: &[CastOption], target: Option<f64>) -
     if title.is_empty() || title.chars().count() > recipes::MAX_NAME_CHARS {
         found.push(issue("name_required", "title", ""));
     }
+    let cast = cast_issues(&script.cast, library, &mut found);
+    let film = Film {
+        logline: script.logline.clone(),
+        cast,
+        shots: script.shots.clone(),
+        chapters: script.chapters.clone(),
+    };
+    for problem in issues(&film) {
+        // Script fields start at the top, not at `film`.
+        let field = problem.field.trim_start_matches("film.");
+        found.push(issue(problem.code, field, &problem.detail));
+    }
+    for (index, shot) in film.shots.iter().enumerate() {
+        if !shot.cues.iter().any(moves) {
+            found.push(issue("film_shot_still", &format!("shots.{index}.cues"), ""));
+        }
+    }
+    if let Some(target) = target {
+        let total = duration(&film);
+        if (total - target).abs() > (target * 0.1).max(2.0) {
+            found.push(issue(
+                "film_length_off",
+                "shots",
+                &format!("{total:.1} of {target:.0} seconds"),
+            ));
+        }
+    }
+    found
+}
+
+/// What is wrong with a cast as a writer gave it, added to `found`; returns the cast
+/// with no assets resolved yet, for checking the shots against.
+pub(crate) fn cast_issues(
+    script_cast: &[ScriptCast],
+    library: &[CastOption],
+    found: &mut Vec<Issue>,
+) -> Vec<CastMember> {
     let mut cast = Vec::new();
-    for (index, member) in script.cast.iter().enumerate() {
+    for (index, member) in script_cast.iter().enumerate() {
         let field = format!("cast.{index}");
         let uses = member.uses.trim();
         match (&member.recipe, uses.is_empty()) {
@@ -391,32 +452,7 @@ pub fn check(script: &FilmScript, library: &[CastOption], target: Option<f64>) -
             size: member.size,
         });
     }
-    let film = Film {
-        logline: script.logline.clone(),
-        cast,
-        shots: script.shots.clone(),
-    };
-    for problem in issues(&film) {
-        // Script fields start at the top, not at `film`.
-        let field = problem.field.trim_start_matches("film.");
-        found.push(issue(problem.code, field, &problem.detail));
-    }
-    for (index, shot) in film.shots.iter().enumerate() {
-        if !shot.cues.iter().any(moves) {
-            found.push(issue("film_shot_still", &format!("shots.{index}.cues"), ""));
-        }
-    }
-    if let Some(target) = target {
-        let total = duration(&film);
-        if (total - target).abs() > (target * 0.1).max(2.0) {
-            found.push(issue(
-                "film_length_off",
-                "shots",
-                &format!("{total:.1} of {target:.0} seconds"),
-            ));
-        }
-    }
-    found
+    cast
 }
 
 /// The animation asset for a checked script. `cast_assets` maps each cast id to the
@@ -453,6 +489,7 @@ pub fn build(
             })
             .collect(),
         shots: script.shots.clone(),
+        chapters: script.chapters.clone(),
     });
     assets::normalize(&mut asset);
     asset
@@ -565,9 +602,10 @@ How to write it:
 - Show it happening. If the caption says water rises, something on screen rises. Every shot needs something that moves: it travels, grows, appears or has a motion. A shot where nothing moves is rejected.
 - Give each shot a beat: something enters or changes in the first half, and the picture has settled before the cut.
 - The film is silent. The caption is all the viewer reads, so keep it to about 3 words per second of the shot, plain words, no exclamation marks, in the language of the idea.
-- A guide character may point, react and look on, but the thing being explained does the acting.";
+- A guide character may point, react and look on, but the thing being explained does the acting.
+- Real, named people are never cast members: no president, minister, athlete or artist as a character. A narrator and objects that stand for the subject tell it; a caption may name a person when the facts do.";
 
-const STAGING: &str = "\
+pub(crate) const STAGING: &str = "\
 Staging:
 - The stage is seen from the front. x runs left (-) to right (+), y is height above the ground, z comes towards the viewer. Keep the action within x -6..6, y 0..7, z -3..3.
 - Sizes are real. Every cast member has a \"size\" in stage units: a character's height, an object's longest side. One unit is about 0.85 m, so an adult is 2. The player rescales every asset to its size, whatever size its recipe was drawn at. Rough guide: raindrop or spark 0.08, coin or leaf 0.2, cat or bag 0.7, child 1.3, adult 2, door 2.4, car 4, tree 5, cloud 5, house 6, hill 12. Something a character wears or holds is sized against that character: a hat 0.5, a rope or belt around the body 0.6, a bag 0.7. When the film is about something tiny or huge, scale the whole cast together but keep the order of sizes true: a part is never larger than the thing it belongs to.
@@ -582,6 +620,40 @@ Staging:
 - \"transition\" is \"fade\" when the shot starts a new place or time and \"cut\" otherwise.
 - Camera \"frame\": wide shows about 13 by 7.5 units, medium 9 by 5, close 5 by 3. Frame so the subject fills at least a third of the picture's height: a lone character needs medium or close. \"at\" is the point the camera looks at (a character's chest is y 1.2) and \"to\" where that point drifts to by the end; give most shots a small drift. \"angle\" (-40..40) moves the camera to the side.
 - Shots are cuts: a cast member that should stay must be given a cue again in the next shot, at the place it had reached.";
+
+/// The ids a script may use for places, set dressing, weather, poses and the rest.
+pub(crate) fn vocabulary(out: &mut String) {
+    let catalog = wardrobe::catalog();
+    let _ = writeln!(out, "\nbackdrop: {}", BACKDROPS.join(", "));
+    let _ = writeln!(out, "camera.frame: {}", FRAMES.join(", "));
+    let _ = writeln!(out, "scenery: {}", SCENERY.join(", "));
+    let _ = writeln!(out, "effect: {}", EFFECTS.join(", "));
+    let _ = writeln!(out, "transition: {}", TRANSITIONS.join(", "));
+    let _ = writeln!(out, "ease: {}", EASES.join(", "));
+    let ids = |entries: &[wardrobe::Named]| {
+        entries
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let _ = writeln!(out, "pose (characters only): {}", ids(&catalog.poses));
+    let _ = writeln!(
+        out,
+        "expression (characters only): {}",
+        ids(&catalog.expressions)
+    );
+    let _ = writeln!(
+        out,
+        "motion (anything, or \"\"): {}",
+        OBJECT_MOTIONS.join(", ")
+    );
+    let _ = writeln!(out, "motion (characters only): {}", ids(&catalog.motions));
+    let _ = writeln!(
+        out,
+        "Limits: at most {MAX_CAST} cast members, {MAX_CUES} cues per shot, {MAX_COPIES} copies per cue, shots of {MIN_SHOT_SECONDS} to {MAX_SHOT_SECONDS:.0} seconds."
+    );
+}
 
 /// The prompt that asks a language model for a film script. Deterministic for the same
 /// idea, length and library.
@@ -633,35 +705,7 @@ pub fn prompt(idea: &str, seconds: f64, library: &[CastOption]) -> String {
   ]
 }
 "##);
-    let _ = writeln!(out, "\nbackdrop: {}", BACKDROPS.join(", "));
-    let _ = writeln!(out, "camera.frame: {}", FRAMES.join(", "));
-    let _ = writeln!(out, "scenery: {}", SCENERY.join(", "));
-    let _ = writeln!(out, "effect: {}", EFFECTS.join(", "));
-    let _ = writeln!(out, "transition: {}", TRANSITIONS.join(", "));
-    let _ = writeln!(out, "ease: {}", EASES.join(", "));
-    let ids = |entries: &[wardrobe::Named]| {
-        entries
-            .iter()
-            .map(|e| e.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let _ = writeln!(out, "pose (characters only): {}", ids(&catalog.poses));
-    let _ = writeln!(
-        out,
-        "expression (characters only): {}",
-        ids(&catalog.expressions)
-    );
-    let _ = writeln!(
-        out,
-        "motion (anything, or \"\"): {}",
-        OBJECT_MOTIONS.join(", ")
-    );
-    let _ = writeln!(out, "motion (characters only): {}", ids(&catalog.motions));
-    let _ = writeln!(
-        out,
-        "Limits: at most {MAX_CAST} cast members, {MAX_CUES} cues per shot, {MAX_COPIES} copies per cue, shots of {MIN_SHOT_SECONDS} to {MAX_SHOT_SECONDS:.0} seconds."
-    );
+    vocabulary(&mut out);
 
     out.push_str("\nCast from the library (prefer these; give the slug in \"use\"). A note says what an asset already has: do not build that again as a separate cast member.\n");
     if library.is_empty() {
@@ -767,12 +811,14 @@ mod tests {
                     uses: "guru".into(),
                     recipe: None,
                     size: 2.0,
+                    ..ScriptCast::default()
                 },
                 ScriptCast {
                     id: "tetes".into(),
                     uses: String::new(),
                     recipe: Some(drop_recipe()),
                     size: 0.1,
+                    ..ScriptCast::default()
                 },
             ],
             shots: vec![
@@ -851,7 +897,7 @@ mod tests {
             id: "x".into(),
             uses: "guru".into(),
             recipe: Some(drop_recipe()),
-            size: 0.0,
+            ..ScriptCast::default()
         };
         let bad = FilmScript {
             title: "T".into(),

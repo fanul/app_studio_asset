@@ -1,6 +1,7 @@
 //! HTTP boundary: routing, request context, input extraction and error mapping.
 //! Handlers stay thin; every rule lives in the application and domain crates.
 
+use crate::jobs::Jobs;
 use crate::ui;
 use application::assets::NewAsset;
 use application::error::AppError;
@@ -43,33 +44,37 @@ impl From<AppError> for ApiError {
     }
 }
 
+/// The status and the `{ code, message, issues }` an error is reported with, to a
+/// request or to whoever asks about a background job.
+fn error_report(error: &AppError) -> (StatusCode, Value) {
+    let (status, message) = match error {
+        AppError::NotFound(_) => (StatusCode::NOT_FOUND, error.to_string()),
+        // The model service's own words, for the person who has to pick another model.
+        AppError::Provider(_) => (StatusCode::BAD_GATEWAY, error.to_string()),
+        AppError::Port(cause) => {
+            // Storage details go to the log, not to the client.
+            tracing::error!(error = %cause, "storage failure");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "storage failure".to_string(),
+            )
+        }
+        _ => (StatusCode::UNPROCESSABLE_ENTITY, error.to_string()),
+    };
+    let issues = match error {
+        AppError::Validation(issues) => json!(issues),
+        _ => json!([]),
+    };
+    (
+        status,
+        json!({ "code": error.code(), "message": message, "issues": issues }),
+    )
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (status, message) = match &self.0 {
-            AppError::NotFound(_) => (StatusCode::NOT_FOUND, self.0.to_string()),
-            // The model service's own words, for the person who has to pick another model.
-            AppError::Provider(_) => (StatusCode::BAD_GATEWAY, self.0.to_string()),
-            AppError::Port(error) => {
-                // Storage details go to the log, not to the client.
-                tracing::error!(%error, "storage failure");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "storage failure".to_string(),
-                )
-            }
-            _ => (StatusCode::UNPROCESSABLE_ENTITY, self.0.to_string()),
-        };
-        let issues = match &self.0 {
-            AppError::Validation(issues) => json!(issues),
-            _ => json!([]),
-        };
-        (
-            status,
-            axum::Json(
-                json!({ "error": { "code": self.0.code(), "message": message, "issues": issues } }),
-            ),
-        )
-            .into_response()
+        let (status, report) = error_report(&self.0);
+        (status, axum::Json(json!({ "error": report }))).into_response()
     }
 }
 
@@ -173,10 +178,12 @@ async fn request_context(mut request: Request, next: Next) -> Response {
         }
     });
     // Every API call is counted, except the telemetry endpoint reading or feeding the
-    // log itself, which would only fill it with its own echo.
+    // log itself and the page asking how a job is doing every few seconds, which would
+    // only fill the log with their own echo.
     if let Some(telemetry) = telemetry
         && path.starts_with("/api/")
         && !path.ends_with("/telemetry")
+        && !path.contains("/jobs/")
     {
         let response_bytes = axum::body::HttpBody::size_hint(response.body()).exact();
         telemetry.record(
@@ -243,6 +250,8 @@ pub fn router(app: App, llm: Arc<LlmGateway>, telemetry: Arc<Telemetry>) -> Rout
         .route("/films", post(create_film))
         .route("/films/prompt", get(film_prompt))
         .route("/llm/films", post(llm_film))
+        .route("/llm/films/long", post(llm_long_film))
+        .route("/jobs/{id}", get(job_status))
         .route("/telemetry", get(telemetry_recent).post(telemetry_report))
         .route("/recipes", post(create_from_recipe))
         .route("/recipes/prompt", get(recipe_prompt))
@@ -275,6 +284,7 @@ pub fn router(app: App, llm: Arc<LlmGateway>, telemetry: Arc<Telemetry>) -> Rout
         .route("/media/{file}", get(media))
         .nest(&format!("/api/{API_VERSION}"), api)
         .layer(Extension(llm))
+        .layer(Extension(Arc::new(Jobs::default())))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn(request_context))
         .layer(Extension(telemetry))
@@ -537,6 +547,111 @@ async fn llm_film(
     Ok((StatusCode::CREATED, Json(written?)).into_response())
 }
 
+#[derive(Deserialize)]
+#[serde(default)]
+struct LongFilmParams {
+    idea: String,
+    seconds: f64,
+    /// The facts the film may tell. With notes, the model is held to them.
+    notes: String,
+    model: Option<String>,
+}
+
+impl Default for LongFilmParams {
+    fn default() -> Self {
+        Self {
+            idea: String::new(),
+            seconds: 600.0,
+            notes: String::new(),
+            model: None,
+        }
+    }
+}
+
+/// Starts the writing of a long film and answers at once with the job to ask about:
+/// the writing takes minutes, far longer than a request should stay open.
+async fn llm_long_film(
+    State(app): State<App>,
+    Extension(llm): Extension<Arc<LlmGateway>>,
+    Extension(telemetry): Extension<Arc<Telemetry>>,
+    Extension(jobs): Extension<Arc<Jobs>>,
+    Extension(ctx): Extension<Ctx>,
+    Json(request): Json<LongFilmParams>,
+) -> Result<Response, ApiError> {
+    application::long_films::checked_request(&request.idea, request.seconds, &request.notes)?;
+    let model = llm
+        .model(request.model.as_deref())
+        .map_err(AppError::from)?
+        .observed(telemetry.clone(), &ctx.correlation_id, "long_film");
+    let id = jobs.start("long_film");
+    let job = id.clone();
+    tokio::spawn(async move {
+        let started = Instant::now();
+        let report = |progress: application::long_films::LongProgress| {
+            jobs.progress(
+                &job,
+                progress.stage,
+                progress.done,
+                progress.total,
+                progress.tokens,
+            );
+        };
+        let written = app
+            .create_long_film_with_model(
+                &ctx,
+                &model,
+                &request.idea,
+                request.seconds,
+                &request.notes,
+                &report,
+            )
+            .await;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let mut asked = json!({
+            "trace": ctx.correlation_id,
+            "long": true,
+            "idea": request.idea.trim().chars().take(160).collect::<String>(),
+            "idea_chars": request.idea.trim().chars().count(),
+            "notes_chars": request.notes.chars().count(),
+            "target_seconds": request.seconds,
+            "elapsed_ms": elapsed_ms,
+        });
+        match written {
+            Ok(done) => {
+                tracing::info!(model = %done.model, calls = done.attempts, elapsed_ms, "a model wrote a long film");
+                telemetry.record("film.create", film_event(asked, &done, &telemetry));
+                jobs.finish(&job, Ok(json!(done)));
+            }
+            Err(error) => {
+                tracing::warn!(
+                    code = error.code(),
+                    elapsed_ms,
+                    "a model could not write a long film"
+                );
+                let (_, report) = error_report(&error);
+                asked["ok"] = json!(false);
+                asked["error"] = json!(error.code());
+                if let AppError::Validation(issues) = &error {
+                    asked["issues"] =
+                        json!(issues.iter().map(|issue| issue.code).collect::<Vec<_>>());
+                }
+                telemetry.record("film.rejected", asked);
+                jobs.finish(&job, Err(report));
+            }
+        }
+    });
+    Ok((StatusCode::ACCEPTED, Json(json!({ "job": id }))).into_response())
+}
+
+async fn job_status(
+    Extension(jobs): Extension<Arc<Jobs>>,
+    Path(id): Path<String>,
+) -> ApiResult<crate::jobs::Job> {
+    jobs.get(&id)
+        .map(Json)
+        .ok_or_else(|| ApiError(AppError::NotFound(format!("job {id}"))))
+}
+
 /// Everything worth knowing about a film a model just wrote: what it cost to write,
 /// what it is made of, how much it takes to store and how large it would be rendered.
 fn film_event(
@@ -566,6 +681,7 @@ fn film_event(
         let stats = domain::film::stats(film);
         event["render"] = json!(domain::film::render_estimates(stats.seconds));
         event["film"] = json!(stats);
+        event["chapters"] = json!(film.chapters.len());
     }
     event["resources"] = telemetry.resources();
     event

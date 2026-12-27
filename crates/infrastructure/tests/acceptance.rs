@@ -1055,3 +1055,136 @@ async fn a_film_is_written_cast_and_stored_as_one_thing() {
         before + 2
     );
 }
+
+/// One chapter's answer: `shots` shots of `seconds` each, an arrow falling in every one.
+fn chapter_answer(shots: usize, seconds: f64) -> String {
+    let shot = serde_json::json!({
+        "seconds": seconds, "caption": "IHSG turun 8 persen", "picture": "Panah turun.", "backdrop": "day",
+        "scenery": ["hills"], "camera": { "frame": "medium", "at": [0, 1.2, 0] },
+        "cues": [
+            { "cast": "panah", "from": { "at": [0, 4, 0], "scale": 1 }, "to": { "at": [0, 1, 0], "scale": 1 } },
+            { "cast": "guru", "from": { "at": [-3, 0, 0], "scale": 1 }, "pose": "point", "motion": "nod" }
+        ]
+    });
+    serde_json::json!({ "shots": vec![shot; shots] }).to_string()
+}
+
+#[tokio::test]
+async fn a_long_film_is_planned_cast_and_written_chapter_by_chapter() {
+    let dir = temp_dir("long-film");
+    let studio = open(&dir).await;
+    studio.seed_starters(&ctx()).await.unwrap();
+    let before = studio.list(&Filter::default(), false).await.unwrap().len();
+
+    let chapter = |title: &str, seconds: f64| {
+        serde_json::json!({ "title": title, "seconds": seconds, "summary": "Tentang hal itu.",
+            "points": ["IHSG turun 8 persen pada 28 Januari 2026.", "Perdagangan dihentikan 30 menit."] })
+    };
+    let plan = |middle: f64| {
+        serde_json::json!({ "title": "Rekap 2026", "logline": "Setahun dalam dua menit.",
+            "chapters": [chapter("Pembuka", 40.0), chapter("Pasar saham", middle), chapter("Penutup", 40.0)] })
+        .to_string()
+    };
+    // The first plan runs far too long; the second adds up to the 130 seconds asked for.
+    let (long_plan, right_plan) = (plan(110.0), plan(50.0));
+    let cast = serde_json::json!({ "cast": [
+        { "id": "guru", "size": 2, "use": "guru", "note": "pemandu" },
+        { "id": "panah", "size": 1.5, "note": "angka naik atau turun", "recipe": { "type": "item", "name": "Panah turun",
+            "model": { "palette": ["#C0392B"], "pieces": [{ "shape": "box", "size": [0.3, 1.0, 0.1], "at": [0, 0.5, 0] }] } } }
+    ] })
+    .to_string();
+    // Chapter two first names someone who is not in the cast, and is sent back.
+    let stray = chapter_answer(5, 10.0).replace("\"panah\"", "\"koin\"");
+    let (opening, middle, closing) = (
+        chapter_answer(4, 10.0),
+        chapter_answer(5, 10.0),
+        chapter_answer(4, 10.0),
+    );
+    let model = Scripted::new(vec![
+        Ok(&long_plan),
+        Ok(&right_plan),
+        Ok(&cast),
+        Ok(&opening),
+        Ok(&stray),
+        Ok(&middle),
+        Ok(&closing),
+    ]);
+
+    let heard = std::sync::Mutex::new(Vec::new());
+    let progress = |step: application::long_films::LongProgress| {
+        heard
+            .lock()
+            .unwrap()
+            .push((step.stage, step.done, step.total));
+    };
+    let notes = "- IHSG turun 8 persen pada 28 Januari 2026 (sumber: contoh)";
+    let written = studio
+        .create_long_film_with_model(&ctx(), &model, "rekap 2026", 130.0, notes, &progress)
+        .await
+        .unwrap();
+
+    let stages: Vec<(&str, &str)> = written
+        .calls
+        .iter()
+        .map(|call| (call.stage.as_str(), call.outcome))
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            ("plan", "rejected"),
+            ("plan", "accepted"),
+            ("cast", "accepted"),
+            ("chapter 1", "accepted"),
+            ("chapter 2", "rejected"),
+            ("chapter 2", "accepted"),
+            ("chapter 3", "accepted"),
+        ]
+    );
+    assert_eq!(written.attempts, 7);
+    let prompts = model.prompts.lock().unwrap().clone();
+    assert!(prompts[0].contains("Use only the notes below") && prompts[0].contains(notes));
+    assert!(prompts[1].contains("- chapters: film_length_off"));
+    assert!(prompts[3].contains("panah — size 1.5 — object (Panah turun)"));
+    assert!(prompts[5].contains("- shots.0.cues.0.cast: film_cast_unknown (koin)"));
+
+    let film = written.saved.asset.film.as_ref().unwrap();
+    assert_eq!(domain::film::duration(film), 130.0);
+    assert_eq!(film.shots.len(), 13);
+    assert_eq!(
+        film.chapters
+            .iter()
+            .map(|c| (c.title.as_str(), c.shot))
+            .collect::<Vec<_>>(),
+        [("Pembuka", 0), ("Pasar saham", 4), ("Penutup", 9)]
+    );
+    assert!(film.cast.iter().all(|member| !member.asset_id.is_empty()));
+    // The film and its one new cast member; the guide was already in the library.
+    assert_eq!(
+        studio.list(&Filter::default(), false).await.unwrap().len(),
+        before + 2
+    );
+    let steps = heard.lock().unwrap().clone();
+    assert_eq!(steps.first(), Some(&("plan", 0, 0)));
+    assert!(steps.contains(&("chapters", 3, 3)));
+    assert_eq!(steps.last(), Some(&("saving", 3, 3)));
+
+    // A film that cannot be planned stores nothing, and a request out of range never starts.
+    let stubborn = Scripted::new(vec![Ok(&long_plan), Ok(&long_plan), Ok(&long_plan)]);
+    let quiet = |_: application::long_films::LongProgress| {};
+    assert!(
+        studio
+            .create_long_film_with_model(&ctx(), &stubborn, "rekap", 130.0, "", &quiet)
+            .await
+            .is_err()
+    );
+    assert!(
+        studio
+            .create_long_film_with_model(&ctx(), &stubborn, "rekap", 30.0, "", &quiet)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        studio.list(&Filter::default(), false).await.unwrap().len(),
+        before + 2
+    );
+}

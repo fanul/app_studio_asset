@@ -117,6 +117,20 @@ fade from dark. Cues have a start and an end inside the shot, eases that oversho
 bounce, and motions any object can have (`float`, `spin`, `sway`, `pulse`, `shake`, `hop`,
 `flicker`). The camera is never locked off.
 
+**Long films are written in chapters.** One answer from a model cannot hold twenty minutes
+of shots, so a film of 2 to 30 minutes is planned first (chapters, and the facts each one
+tells), given one cast for the whole film, and then written chapter by chapter against
+that cast, three chapters at a time. Each step is checked and corrected like a short
+script, and nothing is stored until every chapter has passed. The work runs in the
+background: `POST /api/v1/llm/films/long` with `{"idea", "seconds", "notes"}` answers at once
+with a job id and `GET /api/v1/jobs/{id}` says how far it has got.
+
+`notes` are the facts the film may tell. With notes the model is held to them: it arranges
+and stages the facts and may not add events, numbers, names or causes of its own. A film
+about real things should always be given notes, and its captions read against them
+afterwards; `docs/rekap-indonesia-2026-fakta.md` is an example of such a sheet with its
+sources. Real, named people are never shown as characters.
+
 Without a connected model, the page offers the screenwriter's prompt to copy and a box to
 paste the answer into. Over HTTP: `GET /api/v1/films/prompt?idea=&seconds=`,
 `POST /api/v1/films?seconds=` with a script, and `POST /api/v1/llm/films` with

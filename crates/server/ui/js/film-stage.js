@@ -470,7 +470,7 @@ export class FilmWorld {
     part(room, GEO.box, paint('#BFE3F7', { emissive: '#BFE3F7', emissiveIntensity: 0.5 }), [-4.6, 3.5, -6.9], [2.9, 2.3, 0.12]);
     part(room, GEO.box, paint('#8A6B4A'), [4.8, 3.7, -6.93], [1.9, 1.4, 0.1]);
     part(room, GEO.box, paint('#E9D9B8'), [4.8, 3.7, -6.9], [1.6, 1.1, 0.1]);
-    part(room, GEO.tube, paint('#B5533C'), [0, 0.012, 0.6], [3.4, 0.02, 2.3]).castShadow = false;
+    part(room, new THREE.CylinderGeometry(1, 1, 1, 48), paint('#B5533C'), [0, 0.012, 0.6], [3.4, 0.02, 2.3]).castShadow = false;
     return room;
   }
 
