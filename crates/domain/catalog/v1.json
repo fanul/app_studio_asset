@@ -45,7 +45,7 @@
     { "id": "cardigan", "slot": "outer", "name": { "id": "Kardigan", "en": "Cardigan" }, "shape": "outer", "params": { "sleeve": "long", "length": "hip", "open": true, "ribbed": true }, "colors": ["#8C5A7A", "#6E4560"], "tags": ["hangat", "kasual"] },
     { "id": "windbreaker", "slot": "outer", "name": { "id": "Jaket parasut", "en": "Windbreaker" }, "shape": "outer", "params": { "sleeve": "long", "length": "hip", "open": false, "collar": "hood", "zip": true }, "colors": ["#2F8F8A", "#FAFAF7"], "tags": ["outdoor", "angin", "gunung"] },
     { "id": "apron", "slot": "outer", "name": { "id": "Celemek", "en": "Apron" }, "shape": "apron", "params": {}, "colors": ["#7A4B2A", "#FAFAF7"], "tags": ["dapur", "kitchen", "kerja"] },
-    { "id": "kafan", "slot": "outer", "name": { "id": "Kain kafan", "en": "Burial shroud" }, "shape": "shroud", "params": {}, "colors": ["#F4F1E6", "#CFC6AC"], "tags": ["pocong", "kafan", "hantu", "shroud", "ghost"] },
+    { "id": "kafan", "slot": "outer", "name": { "id": "Kain kafan", "en": "Burial shroud" }, "shape": "shroud", "params": {}, "colors": ["#F4F1E6", "#CFC6AC"], "tags": ["pocong", "kafan", "shroud"], "hint": "wraps the whole body, both arms and the head, and hides the hair: only for a pocong, since it turns anyone who wears it into one" },
 
     { "id": "trousers", "slot": "bottom", "name": { "id": "Celana panjang", "en": "Trousers" }, "shape": "bottom", "params": { "kind": "pants" }, "colors": ["#3A3F4B", "#2B2D33"], "tags": ["rapi", "formal"] },
     { "id": "jeans", "slot": "bottom", "name": { "id": "Jeans", "en": "Jeans" }, "shape": "bottom", "params": { "kind": "pants", "cuffs": true }, "colors": ["#3C5A80", "#6F8FB5"], "tags": ["kasual", "casual", "denim"] },

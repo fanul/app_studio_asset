@@ -3,7 +3,7 @@ title: A film is a script the model writes and the browser performs live with li
 author: Fanul
 date: 2026-12-27
 branch: main
-cost: { minutes: 180, tokens: 991388 }
+cost: { minutes: 183, tokens: 1017157 }
 id: l-f9dc6b8f
 scope: repo
 status: active
@@ -50,6 +50,8 @@ touches:
 - A finished film is put right without touching what it says. Restaging gives the model the chapter's captions and takes back only pictures: the studio writes the captions and seconds back over whatever the model answered. The words were written from notes and checked, and a second pass by a model is exactly where a number would drift.
 - Each cast member keeps a note on what it stands for. Without it a restage used the ballot box ("kotak suara") as a loudspeaker on a concert stage: the name alone was read the other way.
 - Sentences cut across shots are joined by code, not by a model: the whole line is held over the shots it was spread across. It cost nothing and could not change a word.
+- "Use the nearest part" is no longer the rule for what the catalogue lacks. Asked for a kuntilanak and a nenek lampir, four different models all dressed them in the burial shroud, which hides the arms, the legs and the hair: every ghost came out a pocong. The rule now says to keep the character recognisable and to leave a slot empty rather than use a part that turns it into something else.
+- A catalogue part can carry a hint that the prompt shows beside its name, for parts whose name does not say what they do. The shroud's says it covers the whole body and is only for a pocong.
 
 ## Tried and ruled out
 - Building films on the Stage: the Stage is a flat board of sprites on a tick timeline, with no camera framing, no per-shot backdrop and no crowds. A script needs all three, so films got their own shot model and player.
@@ -63,6 +65,8 @@ touches:
 - Counting shots where something moves as the measure of "enough animation": 97 percent of shots already moved. What made the film feel flat was the same presenter standing beside nothing; the fix was subjects on screen and presenters who look at them, not more motion.
 - Restaging two chapters at once with a film read once at the start: the second to finish wrote the film back and undid the first. The film is now read again after the model answers and only that chapter's shots are replaced.
 - Joining every run of pieces into one line before restaging: a list of five things became one line over five shots and the stager no longer knew which shot was which item. The prompt now says "picture 2 of 5" for a held line.
+- Adding a part for one request and testing only that request: the shroud was tried with "pocong" and nothing else. A new part is tried with its neighbours too, the requests it should not win.
+- Opening a page only with something already selected while testing: the Film page threw when opened with no film, because the test always opened one first.
 
 ## Watch out
 - A film asked from a real model takes about a minute, far longer than one character. The page says so while it waits; do not shorten the HTTP timeout below that.
@@ -89,3 +93,7 @@ In the code:
 - crates/domain/src/film.rs (review, mend_captions, the four rules in check), crates/domain/src/film_plan.rs (ChapterBrief.fixed, hold_to, chapter cast), crates/application/src/film_review.rs (review_film, mend_film_captions, restage_chapter)
 - crates/server/src/http.rs: GET /api/v1/films/{id}/review, POST /api/v1/films/{id}/mend, POST /api/v1/llm/films/{id}/chapters/{n}/restage
 - crates/server/ui/js/film.js (quality, openBoard, FilmPlayer.stills, the presenters' glance), crates/server/ui/js/film-stage.js (arena, stage)
+- A part that hides others (arms, hair) changes what a pose or a hair choice can show. The models asked for long white hair and raised arms and got neither.
+- A running job captures its model when it starts. Changing the model in the settings does not change a job already under way.
+
+- crates/domain/src/recipes.rs (CHARACTER_RULES, character_ids), crates/domain/src/wardrobe.rs (PartDef.hint), crates/domain/catalog/v1.json (kafan)

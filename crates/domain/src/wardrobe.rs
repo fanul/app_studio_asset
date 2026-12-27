@@ -48,6 +48,9 @@ pub struct PartDef {
     pub name: BTreeMap<String, String>,
     pub colors: Vec<String>,
     pub tags: Vec<String>,
+    /// What a writer has to know before choosing the part, when its name is not
+    /// enough: what it covers, or the one thing it is for.
+    pub hint: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]

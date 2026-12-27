@@ -222,9 +222,10 @@ pub(crate) fn character_ids(out: &mut String, catalog: &Catalog) {
             .parts
             .iter()
             .filter(|part| part.slot == slot.id)
-            .map(|part| match part.name.get("en") {
-                Some(name) => format!("{} ({name})", part.id),
-                None => part.id.clone(),
+            .map(|part| match (part.name.get("en"), part.hint.is_empty()) {
+                (Some(name), true) => format!("{} ({name})", part.id),
+                (Some(name), false) => format!("{} ({name}: {})", part.id, part.hint),
+                (None, _) => part.id.clone(),
             })
             .collect();
         let name = slot.name.get("en").cloned().unwrap_or_default();
@@ -265,7 +266,7 @@ pub(crate) const CHARACTER_RULES: &str = "\
 - \"build\" is a whole number from -50 (very thin) to 50 (very heavy); 0 is average.
 - \"colors\" is optional: main colour, then accent. Without it a part keeps its own colours.
 - Describe the person, not only the clothes: choose build, face shapes and marks that fit.
-- When the request names something the catalogue lacks, use the nearest parts and say so in \"description\".";
+- When the request names something the catalogue lacks, say so in \"description\" and choose what keeps the character recognisable as what was asked. A nearby part is fine when it only looks a little different (a cardigan for a shawl). A part that would turn the character into something else is not: leave that slot empty instead. Build, face, marks, hair and its colour, pose and expression say a great deal by themselves.";
 
 pub(crate) const MODEL_RULES: &str = "\
 - One unit is half a person: a character stands 2 units tall.
@@ -395,6 +396,19 @@ mod tests {
 
     const NOW: &str = "2026-01-01T00:00:00Z";
     const ID: &str = "00000000-0000-4000-8000-000000000009";
+
+    #[test]
+    fn a_part_that_changes_what_someone_is_says_so_in_the_prompt() {
+        // Every model asked for a ghost or a witch chose the burial shroud, because the
+        // rule said to use the nearest part and nothing said what the shroud does.
+        let text = prompt("nenek lampir", AssetType::Character);
+        assert!(text.contains("kafan (Burial shroud: wraps the whole body"));
+        assert!(text.contains("only for a pocong"));
+        assert!(text.contains("leave that slot empty instead"));
+        assert!(!text.contains("use the nearest parts"));
+        // Parts without a hint are listed as before.
+        assert!(text.contains("jacket (Jacket)"));
+    }
 
     fn sumo_soldier() -> Recipe {
         let worn = |part: &str| Worn {
