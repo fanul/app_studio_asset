@@ -37,7 +37,7 @@ fn checked_request(idea: &str, seconds: f64) -> AppResult<()> {
 }
 
 /// A slug nothing in `taken` uses yet; the result is added to `taken`.
-fn claim_slug(taken: &mut Vec<String>, wanted: &str) -> String {
+pub(crate) fn claim_slug(taken: &mut Vec<String>, wanted: &str) -> String {
     let mut slug = wanted.to_string();
     let mut suffix = 2;
     while taken.contains(&slug) {

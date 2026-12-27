@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-pub const BACKDROPS: [&str; 7] = ["day", "dusk", "night", "sea", "sky", "field", "indoor"];
+pub const BACKDROPS: [&str; 9] = [
+    "day", "dusk", "night", "sea", "sky", "field", "indoor", "arena", "stage",
+];
 pub const FRAMES: [&str; 3] = ["wide", "medium", "close"];
 pub const EASES: [&str; 6] = ["linear", "in", "out", "in_out", "back", "bounce"];
 /// Set dressing the player knows how to build.
@@ -61,7 +63,9 @@ pub const MAX_SHOTS: usize = 480;
 pub const MIN_SHOT_SECONDS: f64 = 1.5;
 pub const MAX_SHOT_SECONDS: f64 = 12.0;
 pub const MAX_FILM_SECONDS: f64 = 1800.0;
-pub const MAX_CAST: usize = 16;
+pub const MAX_CAST: usize = 72;
+/// What a film written in one answer is told to keep its cast to.
+pub const SHORT_CAST: usize = 12;
 pub const MAX_CUES: usize = 14;
 pub const MAX_COPIES: u32 = 24;
 /// The stage a camera can see: nothing is placed further out than this.
@@ -69,6 +73,8 @@ pub const STAGE_REACH: f64 = 14.0;
 pub const MAX_SCALE: f64 = 6.0;
 pub const MAX_CAPTION_CHARS: usize = 110;
 pub const MAX_IDEA_CHARS: usize = 600;
+/// How much a cast member's note may say about what it stands for.
+pub const MAX_NOTE_CHARS: usize = 160;
 
 /// A rule the film breaks. `code` doubles as the localization key (`issue.<code>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,6 +316,8 @@ pub struct ScriptCast {
     pub size: f64,
     /// What it is for in the film, for whoever writes the shots.
     pub note: String,
+    /// `guide` for a presenter; anything else is a subject of the film.
+    pub role: String,
 }
 
 /// A film as it is written, before its cast is resolved to library assets.
@@ -366,12 +374,96 @@ pub fn cast_option(asset: &Asset) -> Option<CastOption> {
 }
 
 /// Whether a cue shows anything happening: it travels, changes size or has a motion.
+/// Breathing does not count: everyone breathes, and a shot of people breathing is a
+/// still picture.
 fn moves(cue: &Cue) -> bool {
-    !cue.motion.is_empty()
+    (!cue.motion.is_empty() && cue.motion != "breathe")
         || cue
             .to
             .as_ref()
             .is_some_and(|to| to.at != cue.from.at || to.scale != cue.from.scale)
+}
+
+/// Whether two shots put the same cast in the same places against the same backdrop in
+/// the same framing: the second then reads as the first one frozen.
+fn same_staging(a: &Shot, b: &Shot) -> bool {
+    let places = |shot: &Shot| {
+        let mut places: Vec<(String, [i64; 3])> = shot
+            .cues
+            .iter()
+            .map(|cue| (cue.cast.clone(), cue.from.at.map(|v| v.round() as i64)))
+            .collect();
+        places.sort();
+        places
+    };
+    a.backdrop == b.backdrop && a.camera.frame == b.camera.frame && places(a) == places(b)
+}
+
+/// Whether a caption is a piece of a sentence rather than a line that reads by itself:
+/// one or two words, or a line that starts in lower case because it continues the
+/// shot before.
+fn fragment(caption: &str) -> bool {
+    let caption = caption.trim();
+    !caption.is_empty()
+        && (caption.split_whitespace().count() < 3
+            || caption.chars().next().is_some_and(char::is_lowercase))
+}
+
+/// One thing a viewer would trip over in one shot.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct Finding {
+    pub shot: usize,
+    /// `no_subject`, `still`, `repeat` or `fragment`.
+    pub code: &'static str,
+}
+
+/// How a film reads: which shots do not show what they talk about, do not move, repeat
+/// the shot before or cut a sentence in two.
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Review {
+    pub shots: usize,
+    /// Shots with at least one finding.
+    pub flagged: usize,
+    pub counts: BTreeMap<&'static str, usize>,
+    pub findings: Vec<Finding>,
+}
+
+/// Looks at a film the way a viewer would. `guides` are the cast ids of its
+/// presenters; a shot that shows nobody else does not show its subject.
+pub fn review(film: &Film, guides: &[String]) -> Review {
+    let mut findings = Vec::new();
+    for (index, shot) in film.shots.iter().enumerate() {
+        let mut find = |code| findings.push(Finding { shot: index, code });
+        let only_guides = shot.cues.iter().all(|cue| guides.contains(&cue.cast));
+        if !guides.is_empty() && only_guides {
+            find("no_subject");
+        }
+        if !shot.cues.iter().any(moves) {
+            find("still");
+        }
+        // A chapter opens on a fade and its title, so it may start where the last one ended.
+        let opens_chapter = film.chapters.iter().any(|chapter| chapter.shot == index);
+        if index > 0 && !opens_chapter && same_staging(&film.shots[index - 1], shot) {
+            find("repeat");
+        }
+        if fragment(&shot.caption) {
+            find("fragment");
+        }
+    }
+    let mut counts = BTreeMap::new();
+    let mut flagged: Vec<usize> = Vec::new();
+    for finding in &findings {
+        *counts.entry(finding.code).or_insert(0) += 1;
+        if flagged.last() != Some(&finding.shot) {
+            flagged.push(finding.shot);
+        }
+    }
+    Review {
+        shots: film.shots.len(),
+        flagged: flagged.len(),
+        counts,
+        findings,
+    }
 }
 
 /// Everything wrong with a script. `target` is the running time that was asked for;
@@ -394,10 +486,21 @@ pub fn check(script: &FilmScript, library: &[CastOption], target: Option<f64>) -
         let field = problem.field.trim_start_matches("film.");
         found.push(issue(problem.code, field, &problem.detail));
     }
-    for (index, shot) in film.shots.iter().enumerate() {
-        if !shot.cues.iter().any(moves) {
-            found.push(issue("film_shot_still", &format!("shots.{index}.cues"), ""));
-        }
+    // What a viewer would trip over is not accepted from a writer either.
+    let guides: Vec<String> = script
+        .cast
+        .iter()
+        .filter(|member| member.role == "guide")
+        .map(|member| member.id.clone())
+        .collect();
+    for finding in review(&film, &guides).findings {
+        let (code, field) = match finding.code {
+            "no_subject" => ("film_shot_no_subject", "cues"),
+            "still" => ("film_shot_still", "cues"),
+            "repeat" => ("film_shot_repeats", "cues"),
+            _ => ("film_caption_fragment", "caption"),
+        };
+        found.push(issue(code, &format!("shots.{}.{field}", finding.shot), ""));
     }
     if let Some(target) = target {
         let total = duration(&film);
@@ -450,6 +553,8 @@ pub(crate) fn cast_issues(
             id: member.id.clone(),
             asset_id: String::new(),
             size: member.size,
+            guide: member.role == "guide",
+            note: member.note.trim().chars().take(MAX_NOTE_CHARS).collect(),
         });
     }
     cast
@@ -486,6 +591,8 @@ pub fn build(
                 id: member.id.clone(),
                 asset_id: cast_assets.get(&member.id).cloned().unwrap_or_default(),
                 size: member.size,
+                guide: member.role == "guide",
+                note: member.note.trim().chars().take(MAX_NOTE_CHARS).collect(),
             })
             .collect(),
         shots: script.shots.clone(),
@@ -588,6 +695,66 @@ pub fn render_estimates(seconds: f64) -> Vec<RenderEstimate> {
         .collect()
 }
 
+/// Puts sentences back together that were cut across shots. A run of shots whose
+/// captions are pieces of one sentence all get the whole sentence, so the line stays
+/// on screen while the pictures change. No word is added or dropped; a run whose
+/// sentence is too long to read in one of its shots is left as it was. Returns how many
+/// captions changed.
+pub fn mend_captions(film: &mut Film) -> usize {
+    let starts: Vec<usize> = film.chapters.iter().map(|chapter| chapter.shot).collect();
+    // A caption carries on from the one before when it starts in lower case, or when the
+    // one before ends on a colon or a comma.
+    let carries_on = |before: &str, after: &str| {
+        let (before, after) = (before.trim(), after.trim());
+        !before.is_empty()
+            && !after.is_empty()
+            && (after.chars().next().is_some_and(char::is_lowercase)
+                || before.ends_with(':')
+                || before.ends_with(','))
+    };
+    let mut changed = 0;
+    let mut first = 0;
+    while first < film.shots.len() {
+        let mut last = first;
+        while last + 1 < film.shots.len()
+            && !starts.contains(&(last + 1))
+            && carries_on(&film.shots[last].caption, &film.shots[last + 1].caption)
+        {
+            last += 1;
+        }
+        if last > first {
+            // A piece sometimes starts by saying again how the piece before it ended
+            // ("...ditutup di level 9.134" then "di level 9.134"): those words are
+            // taken once.
+            let mut joined: Vec<&str> = Vec::new();
+            for shot in &film.shots[first..=last] {
+                let piece: Vec<&str> = shot.caption.split_whitespace().collect();
+                let overlap = (1..=piece.len().min(joined.len()))
+                    .rev()
+                    .find(|&n| joined[joined.len() - n..] == piece[..n])
+                    .unwrap_or(0);
+                joined.extend(&piece[overlap..]);
+            }
+            let whole = joined.join(" ");
+            let words = joined.len();
+            let fits = film.shots[first..=last]
+                .iter()
+                .all(|shot| words <= caption_word_limit(shot.seconds))
+                && whole.chars().count() <= MAX_CAPTION_CHARS;
+            if fits {
+                for shot in &mut film.shots[first..=last] {
+                    if shot.caption != whole {
+                        shot.caption = whole.clone();
+                        changed += 1;
+                    }
+                }
+            }
+        }
+        first = last + 1;
+    }
+    changed
+}
+
 pub fn parse(answer: &str) -> Option<FilmScript> {
     recipes::object_in(answer)
 }
@@ -602,7 +769,9 @@ How to write it:
 - Show it happening. If the caption says water rises, something on screen rises. Every shot needs something that moves: it travels, grows, appears or has a motion. A shot where nothing moves is rejected.
 - Give each shot a beat: something enters or changes in the first half, and the picture has settled before the cut.
 - The film is silent. The caption is all the viewer reads, so keep it to about 3 words per second of the shot, plain words, no exclamation marks, in the language of the idea.
-- A guide character may point, react and look on, but the thing being explained does the acting.
+- A guide character may point, react and look on, but the thing being explained does the acting. Mark a presenter with \"role\": \"guide\"; every shot must also show a cast member that is not a guide, the thing its caption is about.
+- A caption is a whole line that reads by itself, three words or more: never cut one sentence across two shots.
+- No shot repeats the staging of the shot before it: move the camera, change the framing or bring something in.
 - Real, named people are never cast members: no president, minister, athlete or artist as a character. A narrator and objects that stand for the subject tell it; a caption may name a person when the facts do.";
 
 pub(crate) const STAGING: &str = "\
@@ -615,6 +784,7 @@ Staging:
 - \"ease\": in_out for travel, out for arriving, back for popping in with a little overshoot, bounce for landing.
 - \"copies\" repeats a cast member (drops, birds, a crowd) and \"spread\" [x, y, z] scatters the copies. Copies set off one after another, so rising drops look like a stream.
 - \"turn\" is in degrees: 0 faces the viewer, 90 faces right, -90 faces left.
+- The backdrop is the place: day, field, dusk and night are open land at that hour; sea is open water; sky is high in the air with no ground; indoor is a room in a house; arena is a sports hall with a court and full stands; stage is a concert stage at night with moving lights.
 - Dress the set. \"scenery\" lists what the player builds around the action by itself, up to 6 kinds. Use it for the place and keep the cast for what the story is about. Leave out scenery the story says is not there yet.
 - \"effect\" fills the air for the whole shot (mist, rain, fireflies...) or is \"\".
 - \"transition\" is \"fade\" when the shot starts a new place or time and \"cut\" otherwise.
@@ -651,7 +821,7 @@ pub(crate) fn vocabulary(out: &mut String) {
     let _ = writeln!(out, "motion (characters only): {}", ids(&catalog.motions));
     let _ = writeln!(
         out,
-        "Limits: at most {MAX_CAST} cast members, {MAX_CUES} cues per shot, {MAX_COPIES} copies per cue, shots of {MIN_SHOT_SECONDS} to {MAX_SHOT_SECONDS:.0} seconds."
+        "Limits: at most {SHORT_CAST} cast members, {MAX_CUES} cues per shot, {MAX_COPIES} copies per cue, shots of {MIN_SHOT_SECONDS} to {MAX_SHOT_SECONDS:.0} seconds."
     );
 }
 
@@ -683,7 +853,7 @@ pub fn prompt(idea: &str, seconds: f64, library: &[CastOption]) -> String {
   "title": "<short title, in the language of the idea>",
   "logline": "<the one idea, in one sentence>",
   "cast": [
-    { "id": "<short-lowercase-id>", "size": 2, "use": "<slug of a library asset>" },
+    { "id": "<short-lowercase-id>", "size": 2, "use": "<slug of a library asset>", "role": "guide" },
     { "id": "<short-lowercase-id>", "size": 0.1, "recipe": { <a recipe for something the library lacks> } }
   ],
   "shots": [
@@ -974,6 +1144,110 @@ mod tests {
             (full_hd.low_bytes, full_hd.high_bytes),
             (7_500_000, 30_000_000)
         );
+    }
+
+    #[test]
+    fn a_film_is_reviewed_the_way_a_viewer_sees_it() {
+        let cast = BTreeMap::new();
+        let mut asset = build(&script(), &cast, "id".into(), "2026-01-01T00:00:00Z");
+        let film = asset.film.as_mut().unwrap();
+        let guides = vec!["guru".to_string()];
+        // Shot 0 shows only the guide; shot 1 shows the drops rising.
+        let seen = review(film, &guides);
+        assert_eq!((seen.shots, seen.flagged), (2, 1));
+        assert_eq!(
+            seen.findings,
+            [Finding {
+                shot: 0,
+                code: "no_subject"
+            }]
+        );
+        // Without presenters named, nobody is "only a guide".
+        assert_eq!(review(film, &[]).flagged, 0);
+
+        // The second shot loses its drops and so repeats the first; a third repeats it
+        // again, only breathes, and cuts a sentence.
+        let mut third = film.shots[1].clone();
+        third.caption = "naik ke langit".into();
+        third.cues.truncate(1);
+        third.cues[0].motion = "breathe".into();
+        film.shots[1].cues.truncate(1);
+        film.shots.push(third);
+        let seen = review(film, &guides);
+        let codes: Vec<(usize, &str)> = seen.findings.iter().map(|f| (f.shot, f.code)).collect();
+        assert_eq!(
+            codes,
+            [
+                (0, "no_subject"),
+                (1, "no_subject"),
+                (1, "repeat"),
+                (2, "no_subject"),
+                (2, "still"),
+                (2, "repeat"),
+                (2, "fragment"),
+            ]
+        );
+        assert_eq!(seen.flagged, 3);
+        assert_eq!(seen.counts["no_subject"], 3);
+    }
+
+    #[test]
+    fn cut_sentences_are_put_back_together_without_changing_a_word() {
+        let cast = BTreeMap::new();
+        let mut asset = build(&script(), &cast, "id".into(), "2026-01-01T00:00:00Z");
+        let film = asset.film.as_mut().unwrap();
+        let shot = film.shots[1].clone();
+        let captions = [
+            "28 Januari 2026:",
+            "IHSG sempat anjlok hingga 8 persen",
+            "ke level 8.261,79",
+            "Perdagangan dihentikan sementara.",
+        ];
+        film.shots = captions
+            .iter()
+            .map(|caption| Shot {
+                caption: caption.to_string(),
+                seconds: 5.0,
+                ..shot.clone()
+            })
+            .collect();
+        assert_eq!(mend_captions(film), 3);
+        let whole = "28 Januari 2026: IHSG sempat anjlok hingga 8 persen ke level 8.261,79";
+        assert_eq!(film.shots[0].caption, whole);
+        assert_eq!(film.shots[2].caption, whole);
+        assert_eq!(film.shots[3].caption, "Perdagangan dihentikan sementara.");
+        // Done once, there is nothing left to mend.
+        assert_eq!(mend_captions(film), 0);
+
+        // A piece that says again how the one before it ended is not said twice.
+        film.shots[0].caption = "IHSG ditutup di level 9.134,70".into();
+        film.shots[1].caption = "di level 9.134,70".into();
+        film.shots[2].caption = "Lalu pasar tenang.".into();
+        assert_eq!(mend_captions(film), 1);
+        assert_eq!(film.shots[1].caption, "IHSG ditutup di level 9.134,70");
+        assert_eq!(film.shots[0].caption, "IHSG ditutup di level 9.134,70");
+
+        // A sentence too long for its shortest shot is left in its pieces, and a chapter
+        // never runs into the next.
+        film.shots[0].caption = "Awal tahun ini,".into();
+        film.shots[1].caption = "harga naik".into();
+        film.shots[1].seconds = 1.5;
+        film.shots[0].seconds = 1.5;
+        film.shots[2].caption = "Lalu turun:".into();
+        film.shots[3].caption = "dan bab baru dimulai di sini".into();
+        film.chapters = vec![
+            FilmChapter {
+                title: "Satu".into(),
+                shot: 0,
+            },
+            FilmChapter {
+                title: "Dua".into(),
+                shot: 3,
+            },
+        ];
+        film.shots[0].caption = "Awal tahun ini, kata mereka semua,".into();
+        assert_eq!(mend_captions(film), 0);
+        assert_eq!(film.shots[3].caption, "dan bab baru dimulai di sini");
     }
 
     #[test]

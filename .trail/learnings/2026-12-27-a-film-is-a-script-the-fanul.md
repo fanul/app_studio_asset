@@ -3,7 +3,7 @@ title: A film is a script the model writes and the browser performs live with li
 author: Fanul
 date: 2026-12-27
 branch: main
-cost: { minutes: 106, tokens: 698230 }
+cost: { minutes: 180, tokens: 991388 }
 id: l-f9dc6b8f
 scope: repo
 status: active
@@ -45,6 +45,11 @@ touches:
 - The player keeps only the current shot's performers in the scene and lets go of the rest past a limit. Holding every performer of 240 shots at once is hundreds of figures and their face textures.
 
 - Answers from the model are asked for as a stream. A plan for twenty minutes took the model three minutes, two of them thinking before the first word, and the gateway cut a plain request at 110 seconds with 504 Gateway Timeout. A stream keeps the connection speaking, so nothing times out while the model thinks.
+- A film is reviewed by four things a viewer trips over, each countable per shot: it shows only the presenters and not its subject, nothing moves, it repeats the staging of the shot before, its caption is a piece of a sentence. The same four are rules for new scripts. "Does the picture fit the words" could not be left to an impression; these four caught 68 of 213 shots in the first long film and matched what the storyboard showed.
+- Presenters are marked as guides and every shot must show something that is not a guide. One shared cast of eleven objects could not cover eighteen topics, so chapters about disasters and concerts had nothing to show and fell back to a presenter standing in a field. A chapter may therefore bring up to three objects of its own.
+- A finished film is put right without touching what it says. Restaging gives the model the chapter's captions and takes back only pictures: the studio writes the captions and seconds back over whatever the model answered. The words were written from notes and checked, and a second pass by a model is exactly where a number would drift.
+- Each cast member keeps a note on what it stands for. Without it a restage used the ballot box ("kotak suara") as a loudspeaker on a concert stage: the name alone was read the other way.
+- Sentences cut across shots are joined by code, not by a model: the whole line is held over the shots it was spread across. It cost nothing and could not change a word.
 
 ## Tried and ruled out
 - Building films on the Stage: the Stage is a flat board of sprites on a tick timeline, with no camera framing, no per-shot backdrop and no crowds. A script needs all three, so films got their own shot model and player.
@@ -55,6 +60,9 @@ touches:
 - A system-information crate for memory and processor time: one dependency for four numbers, so the readings come from the C library directly.
 - Letting each chapter bring its own cast as recipes: the same flag or arrow would be made a dozen times and the cast limit would be passed by chapter four.
 - Asking the search results' own summaries for facts and stopping there: they disagreed on numbers (the stock index on one day, match records), so a reader went through the articles and marked what differed, and the differing figures were dropped.
+- Counting shots where something moves as the measure of "enough animation": 97 percent of shots already moved. What made the film feel flat was the same presenter standing beside nothing; the fix was subjects on screen and presenters who look at them, not more motion.
+- Restaging two chapters at once with a film read once at the start: the second to finish wrote the film back and undid the first. The film is now read again after the model answers and only that chapter's shots are replaced.
+- Joining every run of pieces into one line before restaging: a list of five things became one line over five shots and the stager no longer knew which shot was which item. The prompt now says "picture 2 of 5" for a held line.
 
 ## Watch out
 - A film asked from a real model takes about a minute, far longer than one character. The page says so while it waits; do not shorten the HTTP timeout below that.
@@ -75,3 +83,9 @@ In the code:
 
 - crates/domain/src/film_plan.rs (plan, cast and chapter prompts and checks, assemble), crates/application/src/long_films.rs (create_long_film_with_model), crates/server/src/jobs.rs, crates/infrastructure/src/llm.rs (the streamed answer), POST /api/v1/llm/films/long, GET /api/v1/jobs/{id}
 - crates/server/ui/js/film.js (film.long action, chapters in the bar, on-stage management), docs/rekap-indonesia-2026-fakta.md
+- Breathing does not count as movement any more, and a caption needs three words and a capital: scripts that passed before may be sent back now.
+- A guide character can end up standing in for a performer on a stage. No real person is drawn, but it is the nearest this gets to showing one.
+
+- crates/domain/src/film.rs (review, mend_captions, the four rules in check), crates/domain/src/film_plan.rs (ChapterBrief.fixed, hold_to, chapter cast), crates/application/src/film_review.rs (review_film, mend_film_captions, restage_chapter)
+- crates/server/src/http.rs: GET /api/v1/films/{id}/review, POST /api/v1/films/{id}/mend, POST /api/v1/llm/films/{id}/chapters/{n}/restage
+- crates/server/ui/js/film.js (quality, openBoard, FilmPlayer.stills, the presenters' glance), crates/server/ui/js/film-stage.js (arena, stage)

@@ -251,6 +251,12 @@ pub fn router(app: App, llm: Arc<LlmGateway>, telemetry: Arc<Telemetry>) -> Rout
         .route("/films/prompt", get(film_prompt))
         .route("/llm/films", post(llm_film))
         .route("/llm/films/long", post(llm_long_film))
+        .route(
+            "/llm/films/{id}/chapters/{chapter}/restage",
+            post(llm_restage),
+        )
+        .route("/films/{id}/review", get(film_review))
+        .route("/films/{id}/mend", post(film_mend))
         .route("/jobs/{id}", get(job_status))
         .route("/telemetry", get(telemetry_recent).post(telemetry_report))
         .route("/recipes", post(create_from_recipe))
@@ -641,6 +647,96 @@ async fn llm_long_film(
         }
     });
     Ok((StatusCode::ACCEPTED, Json(json!({ "job": id }))).into_response())
+}
+
+/// How a film reads to a viewer: the shots that do not show their subject, do not
+/// move, repeat the shot before or cut a sentence in two.
+async fn film_review(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> ApiResult<application::film_review::FilmReview> {
+    Ok(Json(app.review_film(&id).await?))
+}
+
+/// Puts sentences back together that were cut across shots.
+async fn film_mend(
+    State(app): State<App>,
+    Extension(ctx): Extension<Ctx>,
+    Path(id): Path<String>,
+) -> ApiResult<Value> {
+    let (saved, mended) = app.mend_film_captions(&ctx, &id).await?;
+    let mut answer = json!(saved);
+    answer["mended"] = json!(mended);
+    Ok(Json(answer))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RestageParams {
+    model: Option<String>,
+}
+
+/// Has the model stage one chapter of a film again, in the background. Chapters are
+/// numbered from 1, as the page shows them.
+async fn llm_restage(
+    State(app): State<App>,
+    Extension(llm): Extension<Arc<LlmGateway>>,
+    Extension(telemetry): Extension<Arc<Telemetry>>,
+    Extension(jobs): Extension<Arc<Jobs>>,
+    Extension(ctx): Extension<Ctx>,
+    Path((id, chapter)): Path<(String, usize)>,
+    Json(request): Json<RestageParams>,
+) -> Result<Response, ApiError> {
+    let Some(index) = chapter.checked_sub(1) else {
+        return Err(invalid("chapters are numbered from 1".to_string()));
+    };
+    // The film has to be there before a job is started for it.
+    app.review_film(&id).await?;
+    let model = llm
+        .model(request.model.as_deref())
+        .map_err(AppError::from)?
+        .observed(telemetry.clone(), &ctx.correlation_id, "restage");
+    let job_id = jobs.start("restage");
+    let job = job_id.clone();
+    tokio::spawn(async move {
+        jobs.progress(&job, "restage", 0, 1, 0);
+        let started = Instant::now();
+        let written = app.restage_chapter(&ctx, &model, &id, index).await;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let mut event = json!({ "trace": ctx.correlation_id, "asset_id": id, "chapter": chapter, "elapsed_ms": elapsed_ms });
+        match written {
+            Ok(done) => {
+                tracing::info!(model = %done.model, chapter, elapsed_ms, "a model restaged a chapter");
+                event["ok"] = json!(true);
+                event["model"] = json!(done.model);
+                event["attempts"] = json!(done.attempts);
+                event["usage"] = json!(done.usage);
+                event["model_ms"] = json!(done.millis);
+                event["calls"] = json!(done.calls);
+                telemetry.record("film.restage", event);
+                jobs.progress(&job, "restage", 1, 1, done.usage.total_tokens);
+                jobs.finish(&job, Ok(json!(done)));
+            }
+            Err(error) => {
+                tracing::warn!(
+                    code = error.code(),
+                    chapter,
+                    elapsed_ms,
+                    "a model could not restage a chapter"
+                );
+                let (_, report) = error_report(&error);
+                event["ok"] = json!(false);
+                event["error"] = json!(error.code());
+                if let AppError::Validation(issues) = &error {
+                    event["issues"] =
+                        json!(issues.iter().map(|issue| issue.code).collect::<Vec<_>>());
+                }
+                telemetry.record("film.restage", event);
+                jobs.finish(&job, Err(report));
+            }
+        }
+    });
+    Ok((StatusCode::ACCEPTED, Json(json!({ "job": job_id }))).into_response())
 }
 
 async fn job_status(

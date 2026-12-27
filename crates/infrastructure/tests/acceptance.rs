@@ -1056,17 +1056,21 @@ async fn a_film_is_written_cast_and_stored_as_one_thing() {
     );
 }
 
-/// One chapter's answer: `shots` shots of `seconds` each, an arrow falling in every one.
+/// One chapter's answer: `shots` shots of `seconds` each, an arrow falling in every one
+/// and the framing changing from shot to shot.
 fn chapter_answer(shots: usize, seconds: f64) -> String {
-    let shot = serde_json::json!({
-        "seconds": seconds, "caption": "IHSG turun 8 persen", "picture": "Panah turun.", "backdrop": "day",
-        "scenery": ["hills"], "camera": { "frame": "medium", "at": [0, 1.2, 0] },
-        "cues": [
-            { "cast": "panah", "from": { "at": [0, 4, 0], "scale": 1 }, "to": { "at": [0, 1, 0], "scale": 1 } },
-            { "cast": "guru", "from": { "at": [-3, 0, 0], "scale": 1 }, "pose": "point", "motion": "nod" }
-        ]
-    });
-    serde_json::json!({ "shots": vec![shot; shots] }).to_string()
+    let shot = |index: usize| {
+        let frame = ["medium", "wide", "close"][index % 3];
+        serde_json::json!({
+            "seconds": seconds, "caption": "IHSG turun 8 persen", "picture": "Panah turun.", "backdrop": "day",
+            "scenery": ["hills"], "camera": { "frame": frame, "at": [0, 1.2, 0] },
+            "cues": [
+                { "cast": "panah", "from": { "at": [0, 4, 0], "scale": 1 }, "to": { "at": [0, 1, 0], "scale": 1 } },
+                { "cast": "guru", "from": { "at": [-3, 0, 0], "scale": 1 }, "pose": "point", "motion": "nod" }
+            ]
+        })
+    };
+    serde_json::json!({ "shots": (0..shots).map(shot).collect::<Vec<_>>() }).to_string()
 }
 
 #[tokio::test]
@@ -1088,7 +1092,7 @@ async fn a_long_film_is_planned_cast_and_written_chapter_by_chapter() {
     // The first plan runs far too long; the second adds up to the 130 seconds asked for.
     let (long_plan, right_plan) = (plan(110.0), plan(50.0));
     let cast = serde_json::json!({ "cast": [
-        { "id": "guru", "size": 2, "use": "guru", "note": "pemandu" },
+        { "id": "guru", "size": 2, "use": "guru", "role": "guide", "note": "pemandu" },
         { "id": "panah", "size": 1.5, "note": "angka naik atau turun", "recipe": { "type": "item", "name": "Panah turun",
             "model": { "palette": ["#C0392B"], "pieces": [{ "shape": "box", "size": [0.3, 1.0, 0.1], "at": [0, 0.5, 0] }] } } }
     ] })
@@ -1144,7 +1148,8 @@ async fn a_long_film_is_planned_cast_and_written_chapter_by_chapter() {
     let prompts = model.prompts.lock().unwrap().clone();
     assert!(prompts[0].contains("Use only the notes below") && prompts[0].contains(notes));
     assert!(prompts[1].contains("- chapters: film_length_off"));
-    assert!(prompts[3].contains("panah — size 1.5 — object (Panah turun)"));
+    assert!(prompts[3].contains("panah — size 1.5 — subject (Panah turun)"));
+    assert!(prompts[3].contains("guru — size 2 — guide (guru)"));
     assert!(prompts[5].contains("- shots.0.cues.0.cast: film_cast_unknown (koin)"));
 
     let film = written.saved.asset.film.as_ref().unwrap();
@@ -1168,6 +1173,129 @@ async fn a_long_film_is_planned_cast_and_written_chapter_by_chapter() {
     assert!(steps.contains(&("chapters", 3, 3)));
     assert_eq!(steps.last(), Some(&("saving", 3, 3)));
 
+    // Looked at as a viewer would: every shot shows the arrow and moves, so nothing is
+    // flagged, and the guide is known as the presenter.
+    let film_id = written.saved.asset.id.clone();
+    let seen = studio.review_film(&film_id).await.unwrap();
+    assert_eq!((seen.review.shots, seen.review.flagged), (13, 0));
+    assert_eq!(seen.guides, ["guru"]);
+    assert_eq!(
+        seen.chapters
+            .iter()
+            .map(|c| (c.shot, c.shots))
+            .collect::<Vec<_>>(),
+        [(0, 4), (4, 5), (9, 4)]
+    );
+
+    // Chapter two is staged again. The stager brings a flame of its own, rewrites the
+    // captions and the timing, and sends one shot with only the guide: the last is sent
+    // back, the first two are undone by the studio.
+    let restaged = |only_guide: bool| {
+        let shot = |index: usize| {
+            let subject = if only_guide && index == 2 {
+                "guru"
+            } else {
+                "api"
+            };
+            let frame = ["wide", "close", "medium"][index % 3];
+            serde_json::json!({
+                "seconds": 3, "caption": "Pasar saham runtuh total hari ini", "backdrop": "dusk",
+                "camera": { "frame": frame },
+                "cues": [{ "cast": subject, "from": { "at": [0, 0, 0], "scale": 0 }, "to": { "at": [0, 0, 0], "scale": 1 } }]
+            })
+        };
+        serde_json::json!({
+            "cast": [{ "id": "api", "size": 1, "note": "kebakaran", "recipe": { "type": "item", "name": "Api",
+                "model": { "palette": ["#E67E22"], "pieces": [{ "shape": "cone", "size": [0.5, 1.0, 0.5], "at": [0, 0.5, 0] }] } } }],
+            "shots": (0..5).map(shot).collect::<Vec<_>>()
+        })
+        .to_string()
+    };
+    let (dull, fine) = (restaged(true), restaged(false));
+    let stager = Scripted::new(vec![Ok(&dull), Ok(&fine)]);
+    let staged = studio
+        .restage_chapter(&ctx(), &stager, &film_id, 1)
+        .await
+        .unwrap();
+    assert_eq!(staged.attempts, 2);
+    assert_eq!(staged.calls[0].issues, ["film_shot_no_subject"]);
+    let asked = stager.prompts.lock().unwrap()[0].clone();
+    assert!(
+        asked.contains("The chapter's 5 captions, in order")
+            && asked.contains("1. (10 s) IHSG turun 8 persen")
+    );
+    assert!(asked.contains("guru — size 2 — guide (Guru)"));
+    let after = staged.saved.asset.film.as_ref().unwrap();
+    assert_eq!(after.shots.len(), 13);
+    assert_eq!(domain::film::duration(after), 130.0);
+    assert!(after.shots[4..9].iter().all(|shot| {
+        shot.caption == "IHSG turun 8 persen" && shot.seconds == 10.0 && shot.backdrop == "dusk"
+    }));
+    assert_eq!(after.shots[4].transition, "fade");
+    assert_eq!(after.shots[4].cues[0].cast, "c2-api");
+    assert_eq!(after.shots[3].backdrop, "day");
+    assert!(
+        after
+            .cast
+            .iter()
+            .any(|member| member.id == "c2-api" && !member.asset_id.is_empty())
+    );
+    assert!(
+        after
+            .cast
+            .iter()
+            .any(|member| member.id == "guru" && member.guide)
+    );
+    // Staging it once more replaces what the chapter brought instead of adding to it.
+    let again = Scripted::new(vec![Ok(&fine)]);
+    let twice = studio
+        .restage_chapter(&ctx(), &again, &film_id, 1)
+        .await
+        .unwrap();
+    let cast_ids = |saved: &application::Saved| {
+        saved
+            .asset
+            .film
+            .as_ref()
+            .unwrap()
+            .cast
+            .iter()
+            .map(|m| m.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(cast_ids(&twice.saved), ["guru", "panah", "c2-api"]);
+    assert!(
+        studio
+            .restage_chapter(&ctx(), &again, &film_id, 9)
+            .await
+            .is_err()
+    );
+
+    // Sentences cut across shots are put back together, word for word.
+    let mut cut = twice.saved.asset.clone();
+    {
+        let film = cut.film.as_mut().unwrap();
+        film.shots[0].caption = "28 Januari 2026:".into();
+        film.shots[1].caption = "indeks turun 8 persen".into();
+    }
+    studio.update(&ctx(), &film_id, cut).await.unwrap();
+    assert_eq!(
+        studio.review_film(&film_id).await.unwrap().review.counts["fragment"],
+        1
+    );
+    let (mended, changed) = studio.mend_film_captions(&ctx(), &film_id).await.unwrap();
+    assert_eq!(changed, 2);
+    let film = mended.asset.film.as_ref().unwrap();
+    assert_eq!(
+        film.shots[1].caption,
+        "28 Januari 2026: indeks turun 8 persen"
+    );
+    assert_eq!(
+        studio.review_film(&film_id).await.unwrap().review.flagged,
+        0
+    );
+    let made = studio.list(&Filter::default(), false).await.unwrap().len();
+
     // A film that cannot be planned stores nothing, and a request out of range never starts.
     let stubborn = Scripted::new(vec![Ok(&long_plan), Ok(&long_plan), Ok(&long_plan)]);
     let quiet = |_: application::long_films::LongProgress| {};
@@ -1185,6 +1313,6 @@ async fn a_long_film_is_planned_cast_and_written_chapter_by_chapter() {
     );
     assert_eq!(
         studio.list(&Filter::default(), false).await.unwrap().len(),
-        before + 2
+        made
     );
 }

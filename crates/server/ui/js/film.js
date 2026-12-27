@@ -228,7 +228,7 @@ export class FilmPlayer {
     return dark;
   }
 
-  performCue(shot, cue, nth, copy, progress) {
+  performCue(shot, cue, nth, copy, progress, focus) {
     const actor = this.actor(cue.cast, cue.expression, `${nth}:${copy}`);
     if (!actor) return null;
     const copies = Math.max(1, cue.copies || 1);
@@ -266,6 +266,14 @@ export class FilmPlayer {
       if (walking && hops) pose = movePose(rest, 'hop', time + phase);
       else if (walking) pose = movePose(poseOf(stride), 'walk', (time + phase) * (stride === 'run' ? 1.6 : 1));
       else if (arrived < 1 && !hops) pose = mixPose(poseOf(stride), alive, arrived);
+      if (!walking && !limbs) {
+        // Someone standing still is still presenting: the head goes to what the shot is
+        // about and comes back to the viewer, and the hands keep a little time.
+        const beat = time + phase;
+        const toward = focus == null ? 0 : Math.max(-38, Math.min(38, (focus - at[0]) * 11));
+        const glance = 0.5 + 0.5 * Math.sin(beat * 0.8);
+        pose = { ...pose, head: [pose.head[0] + 3 * Math.sin(beat * 1.9), Math.max(-48, Math.min(48, pose.head[1] + toward * glance)), pose.head[2]], spine: [pose.spine[0], pose.spine[1] + toward * 0.15 * glance, pose.spine[2]], armL: [pose.armL[0], pose.armL[1], pose.armL[2], pose.armL[3] + 7 * Math.sin(beat * 1.3)], armR: [pose.armR[0], pose.armR[1], pose.armR[2], pose.armR[3] + 7 * Math.sin(beat * 1.1 + 1)] };
+      }
       actor.figure.pose(pose);
       // Someone crossing the stage faces where they are going, then turns to the script's facing.
       const sideways = to.at[0] - cue.from.at[0];
@@ -314,7 +322,10 @@ export class FilmPlayer {
     // Only who is in this shot is on the stage; everyone else is out of the scene, so a
     // film with a large cast costs no more per frame than its busiest shot.
     const staged = new Set();
-    this.eachPerformer(shot, (cue, nth, copy) => { const actor = this.performCue(shot, cue, nth, copy, progress); if (actor) staged.add(actor); });
+    // What the shot is about: the first thing on screen that is not a figure.
+    const subject = shot.cues.find((cue) => this.subjects?.get(cue.cast) && !this.subjects.get(cue.cast).look);
+    const focus = subject ? (subject.to || subject.from).at[0] : null;
+    this.eachPerformer(shot, (cue, nth, copy) => { const actor = this.performCue(shot, cue, nth, copy, progress, focus); if (actor) staged.add(actor); });
     for (const actor of this.onStage) if (!staged.has(actor)) this.scene.remove(actor.root);
     for (const actor of staged) if (!actor.root.parent) this.scene.add(actor.root);
     this.onStage = staged;
@@ -419,6 +430,38 @@ export class FilmPlayer {
       js_heap_limit_bytes: heap ? heap.jsHeapSizeLimit : null,
       hidden: document.hidden,
     };
+  }
+
+  /**
+   * Small pictures of the film at the given times, handed to `onStill` one by one: for
+   * looking at many shots side by side.
+   */
+  async stills(times, { width = 400, height = 225, onStill = () => {} } = {}) {
+    if (!this.film || this.measuring) return;
+    this.pause();
+    this.measuring = true;
+    const keep = this.time;
+    const sheet = document.createElement('canvas');
+    sheet.width = width;
+    sheet.height = height;
+    const pen = sheet.getContext('2d', { alpha: false });
+    try {
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(width, height, false);
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+      for (let index = 0; index < times.length; index += 1) {
+        this.time = Math.min(this.duration - 0.0001, times[index]);
+        this.draw();
+        pen.drawImage(this.canvas, 0, 0, width, height);
+        onStill(index, sheet.toDataURL('image/jpeg', 0.82));
+        if (index % 6 === 5) await breathe();
+      }
+    } finally {
+      this.measuring = false;
+      this.resize();
+      this.seek(keep);
+    }
   }
 
   /** Draws the shot's line of text onto a frame, where the page shows it. */
@@ -728,6 +771,79 @@ function script() {
   ];
 }
 
+/** The review of the open film, once it has been fetched. */
+const reviewOf = () => (state.film.review?.asset === state.film.asset?.id ? state.film.review : null);
+const REVIEW_CODES = ['no_subject', 'still', 'repeat', 'fragment'];
+
+/** How the film reads to a viewer, and what can be done about what the review found. */
+function quality() {
+  const asset = state.film.asset;
+  if (!asset?.film) return null;
+  const draft = state.film;
+  const seen = reviewOf();
+  const fragments = seen?.counts.fragment || 0;
+  return h('section', { class: 'film-quality', 'aria-labelledby': 'film-quality-title' },
+    h('h3', { class: 'section-title', id: 'film-quality-title', text: t('review.title') }),
+    seen
+      ? [h('p', { text: t(seen.flagged ? 'review.summary' : 'review.clean', { flagged: seen.flagged, shots: seen.shots, percent: Math.round((seen.flagged * 100) / Math.max(1, seen.shots)) }) }),
+        seen.flagged ? facts(REVIEW_CODES.filter((code) => seen.counts[code]).map((code) => [t(`review.count_${code}`), String(seen.counts[code])])) : null]
+      : h('p', { class: 'hint', text: t('review.loading') }),
+    h('div', { class: 'film-quality-actions' },
+      h('button', { class: 'btn btn-secondary', type: 'button', disabled: !player || draft.reviewBusy, onClick: () => run('film.board') }, icon('library', 18), h('span', { text: t('review.board') })),
+      fragments ? h('button', { class: 'btn btn-secondary', type: 'button', disabled: draft.reviewBusy, onClick: () => run('film.mend') }, icon('check', 18), h('span', { text: t('review.mend', { n: fragments }) })) : null),
+    h('p', { class: 'llm-note', id: 'film-review-status', role: 'status', 'aria-busy': String(!!draft.reviewBusy) }, draft.reviewNote ? h('span', { text: draft.reviewNote }) : null));
+}
+
+/**
+ * The storyboard: every shot of the film as a small picture with its caption and what
+ * the review found in it, chapter by chapter. A chapter whose pictures do not fit can
+ * be staged again from here.
+ */
+function openBoard() {
+  const film = filmOf();
+  if (!film || !player) return;
+  const seen = reviewOf();
+  const found = new Map();
+  for (const finding of seen?.findings || []) found.set(finding.shot, [...(found.get(finding.shot) || []), finding.code]);
+  const starts = [];
+  let total = 0;
+  for (const shot of film.shots) { starts.push(total); total += shot.seconds; }
+  const chapters = film.chapters?.length ? film.chapters : [{ title: state.film.asset.name, shot: 0 }];
+  const ready = !!state.llm.status?.ready;
+  const dialog = h('dialog', { class: 'dialog board', 'aria-labelledby': 'board-title' });
+  const pictures = [];
+  const card = (shot, index) => {
+    const picture = h('img', { alt: '', width: 400, height: 225 });
+    pictures.push(picture);
+    return h('li', {}, h('button', { class: 'board-card', type: 'button', onClick: () => { dialog.close(); run('film.seek', starts[index]); } },
+      h('span', { class: 'board-picture' }, picture),
+      h('span', { class: 'board-time', text: t('review.shot_at', { n: index + 1, time: clock(starts[index]), seconds: shot.seconds }) }),
+      h('strong', { text: shot.caption || t('film.no_caption') }),
+      shot.picture ? h('span', { class: 'muted', text: shot.picture }) : null,
+      (found.get(index) || []).length ? h('span', { class: 'board-flags' }, found.get(index).map((code) => h('span', { class: 'board-flag', text: t(`review.${code}`) }))) : null));
+  };
+  const parts = chapters.map((chapter, at) => {
+    const end = at + 1 < chapters.length ? chapters[at + 1].shot : film.shots.length;
+    const flagged = seen?.chapters[at]?.flagged ?? 0;
+    return h('section', { class: 'board-chapter' },
+      h('div', { class: 'board-chapter-head' },
+        h('h3', {}, chapters.length > 1 ? h('span', { class: 'script-chapter-number', text: String(at + 1) }) : null, h('span', { text: chapter.title })),
+        h('span', { class: 'muted', text: t(flagged ? 'review.chapter_flagged' : 'review.chapter_clean', { flagged, shots: end - chapter.shot }) }),
+        ready ? h('button', { class: 'btn btn-secondary', type: 'button', disabled: state.film.reviewBusy, onClick: () => { dialog.close(); run('film.restage', at + 1); } }, icon('generate', 18), h('span', { text: t('review.restage') })) : null),
+      h('ol', { class: 'board-grid', start: chapter.shot + 1 }, film.shots.slice(chapter.shot, end).map((shot, offset) => card(shot, chapter.shot + offset))));
+  });
+  dialog.append(
+    h('div', { class: 'dialog-head' },
+      h('h2', { id: 'board-title', text: t('review.board_title', { name: state.film.asset.name, shots: film.shots.length }) }),
+      h('button', { class: 'btn btn-icon btn-ghost', type: 'button', 'aria-label': t('common.close'), onClick: () => dialog.close() }, icon('x'))),
+    h('div', { class: 'dialog-body' }, h('p', { class: 'hint', text: t('review.board_hint') }), parts));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  // Each picture is taken a little past the middle of its shot, when what enters has arrived.
+  player.stills(film.shots.map((shot, index) => starts[index] + shot.seconds * 0.7), { onStill: (index, url) => { pictures[index].src = url; } });
+}
+
 const number = (value, digits = 0) => new Intl.NumberFormat(document.documentElement.lang || 'id', { maximumFractionDigits: digits }).format(value);
 function bytes(value) {
   if (value == null) return '–';
@@ -845,6 +961,7 @@ function renderPanel() {
     h('h2', { class: 'panel-title', id: 'panel-title', text: t('rail.film') }),
     ideaForm(),
     script(),
+    quality(),
     telemetry(),
     saved.length ? h('section', { 'aria-labelledby': 'film-saved-title' },
       h('h3', { class: 'section-title', id: 'film-saved-title', text: t('film.saved') }),
@@ -869,9 +986,10 @@ function readObject(text) {
 export function filmActions({ guarded }) {
   const adopt = async (saved) => {
     await refreshLibrary();
-    Object.assign(state.film, { asset: saved.asset, issues: [], played: null, measureNote: '' });
+    Object.assign(state.film, { asset: saved.asset, issues: [], played: null, measureNote: '', reviewNote: '' });
     emit('film');
     run('film.telemetry');
+    run('film.review');
     if (!reducedMotion()) player?.play();
   };
   const failed = (error, model) => {
@@ -889,10 +1007,69 @@ export function filmActions({ guarded }) {
   return {
     'film.open': (id) => guarded(async () => {
       const found = state.catalog.find((view) => view.asset.id === id)?.asset || (await api.get(`/assets/${id}`)).asset;
-      Object.assign(state.film, { asset: found, played: null, measureNote: '' });
+      Object.assign(state.film, { asset: found, played: null, measureNote: '', reviewNote: '' });
       if (state.mode !== 'film') await run('mode.set', 'film'); else emit('film');
       run('film.telemetry');
+      run('film.review');
     }),
+    // How the open film reads to a viewer.
+    'film.review': async () => {
+      const asset = state.film.asset;
+      if (!asset) return;
+      try {
+        const seen = await api.get(`/films/${asset.id}/review`);
+        if (state.film.asset?.id !== asset.id) return;
+        state.film.review = { ...seen, asset: asset.id };
+        emit('film-panel');
+      } catch { /* the page works without its review */ }
+    },
+    'film.board': () => openBoard(),
+    // Puts sentences back together that were cut across shots; no word changes.
+    'film.mend': () => guarded(async () => {
+      const asset = state.film.asset;
+      if (!asset) return;
+      const mended = await api.post(`/films/${asset.id}/mend`, {});
+      await refreshLibrary();
+      Object.assign(state.film, { asset: mended.asset, reviewNote: t(mended.mended ? 'review.mended' : 'review.mend_none', { n: mended.mended }) });
+      emit('film');
+      run('film.review');
+    }),
+    // New pictures for one chapter, with its words left exactly as they are.
+    'film.restage': async (chapter) => {
+      const draft = state.film;
+      const asset = draft.asset;
+      const model = state.llm.status?.model;
+      if (!asset || draft.reviewBusy || !model) return;
+      const before = reviewOf()?.chapters[chapter - 1]?.flagged ?? 0;
+      Object.assign(draft, { reviewBusy: true, reviewNote: t('review.restaging', { n: chapter, model, time: clock(0) }) });
+      emit('film-panel');
+      try {
+        const { job } = await api.post(`/llm/films/${asset.id}/chapters/${chapter}/restage`, {});
+        for (;;) {
+          await new Promise((resolve) => { setTimeout(resolve, 2500); });
+          const seen = await api.get(`/jobs/${job}`);
+          if (seen.finished) {
+            if (!seen.result) { failed(seen.error, model); [draft.reviewNote, draft.note] = [draft.note, '']; break; }
+            await refreshLibrary();
+            draft.asset = seen.result.asset;
+            draft.reviewBusy = false;
+            emit('film');
+            await run('film.review');
+            draft.reviewNote = t('review.restaged', { n: chapter, before, after: reviewOf()?.chapters[chapter - 1]?.flagged ?? 0, tokens: number(seen.result.usage.total_tokens), time: clock(seen.elapsed_ms / 1000) });
+            sound('save');
+            break;
+          }
+          draft.reviewNote = t('review.restaging', { n: chapter, model, time: clock(seen.elapsed_ms / 1000) });
+          const status = $('#film-review-status');
+          if (status) status.replaceChildren(h('span', { text: draft.reviewNote }));
+        }
+      } catch (error) {
+        failed(error, model);
+        [draft.reviewNote, draft.note] = [draft.note, ''];
+      }
+      draft.reviewBusy = false;
+      emit('film-panel');
+    },
     // What the log holds about the open film, with what the server is using right now.
     'film.telemetry': async () => {
       const asset = state.film.asset;

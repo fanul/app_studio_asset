@@ -131,6 +131,27 @@ about real things should always be given notes, and its captions read against th
 afterwards; `docs/rekap-indonesia-2026-fakta.md` is an example of such a sheet with its
 sources. Real, named people are never shown as characters.
 
+**A film is reviewed the way a viewer sees it.** `GET /api/v1/films/{id}/review` (and
+**Mutu film** on the page) names the shots that show only the presenters and not their
+subject, shots in which nothing moves, shots that repeat the staging of the one before,
+and captions that are a piece of a sentence. The same four findings are rules for new
+scripts, so a writer is sent back for them. The **storyboard** shows every shot as a
+small picture with its caption and its findings, chapter by chapter.
+
+Two things put a finished film right without touching what it says:
+
+- `POST /api/v1/films/{id}/mend` joins sentences that were cut across shots. The whole
+  line is then held while the pictures change; no word is added or dropped.
+- `POST /api/v1/llm/films/{id}/chapters/{n}/restage` has the model stage one chapter
+  again. It is given the chapter's captions and may bring up to three objects of its own
+  (a flame for the fire chapter, a motorbike for the race); the studio puts the captions
+  and their seconds back on whatever it answers, so the pictures change and the words
+  cannot. Each cast member carries a note on what it stands for, so a later restage does
+  not mistake a ballot box for a loudspeaker.
+
+Backdrops include an `arena` (a court and full stands) and a concert `stage` with moving
+lights, and presenters who stand still look at what the shot is about.
+
 Without a connected model, the page offers the screenwriter's prompt to copy and a box to
 paste the answer into. Over HTTP: `GET /api/v1/films/prompt?idea=&seconds=`,
 `POST /api/v1/films?seconds=` with a script, and `POST /api/v1/llm/films` with

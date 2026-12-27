@@ -391,6 +391,11 @@ pub struct CastMember {
     /// How large it is on stage at scale 1, in stage units: a character's height, an
     /// object's longest side. 0 keeps the size the asset was built at.
     pub size: f64,
+    /// A presenter: it shows and reacts to the subject and is never the subject itself.
+    pub guide: bool,
+    /// What it stands for in this film, for whoever stages a chapter again later: a
+    /// ballot box is not a loudspeaker, however boxy it looks.
+    pub note: String,
 }
 
 /// A film: a cast of library assets and a list of shots played one after another.

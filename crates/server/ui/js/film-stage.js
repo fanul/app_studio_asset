@@ -21,6 +21,8 @@ export const BACKDROPS = {
   night: { top: '#070B1C', horizon: '#2C3B66', ground: '#6E8F68', haze: [18, 95], sun: { color: '#BCCDFF', power: 2.2, at: [-9, 15, 7] }, sky: ['#8094CC', '#2A3550', 1.55], orb: 14 },
   sea: { top: '#3A8BD8', horizon: '#CBE7F5', water: '#2A86BB', haze: [30, 140], sun: DAY_LIGHT, sky: ['#DCEBFF', '#5C8FAE', 1.5], orb: 14 },
   sky: { top: '#2F7FD6', horizon: '#BFE2F7', haze: [40, 220], sun: DAY_LIGHT, sky: ['#E6F2FF', '#A9CBE6', 1.7], orb: 14 },
+  arena: { top: '#20242F', horizon: '#3A4152', arena: true, haze: null, sun: { color: '#FFFFFF', power: 2.3, at: [4, 14, 8] }, sky: ['#FFFFFF', '#3F9160', 1.5], orb: 14 },
+  stage: { top: '#090B14', horizon: '#1B2034', ground: '#2A2D38', concert: true, haze: [18, 80], sun: { color: '#C9D4FF', power: 1.8, at: [-6, 13, 8] }, sky: ['#8E9AD0', '#20222E', 1.35], orb: 14 },
   indoor: { top: '#EFE5CF', horizon: '#EFE5CF', floor: '#C69F70', wall: '#EFE5CF', haze: null, sun: { color: '#FFF3DF', power: 2.0, at: [6, 12, 10] }, sky: ['#FFF7EA', '#B79A78', 1.6], orb: 14 },
 };
 
@@ -450,7 +452,9 @@ export class FilmWorld {
     this.waterRest = Float32Array.from(this.water.geometry.attributes.position.array);
 
     this.room = this.buildRoom();
-    scene.add(this.dome, this.skyLight, this.sun, this.sun.target, fill, this.ground, this.water, this.room);
+    this.arena = this.buildArena();
+    this.concert = this.buildConcert();
+    scene.add(this.dome, this.skyLight, this.sun, this.sun.target, fill, this.ground, this.water, this.room, this.arena, this.concert.group);
     this.scenery = new Map();
     this.effects = new Map();
     this.shown = { backdrop: null, scenery: '', effect: '' };
@@ -472,6 +476,54 @@ export class FilmWorld {
     part(room, GEO.box, paint('#E9D9B8'), [4.8, 3.7, -6.9], [1.6, 1.1, 0.1]);
     part(room, new THREE.CylinderGeometry(1, 1, 1, 48), paint('#B5533C'), [0, 0.012, 0.6], [3.4, 0.02, 2.3]).castShadow = false;
     return room;
+  }
+
+  /** A sports hall: a court with its lines, and stands full of people behind it. */
+  buildArena() {
+    const arena = new THREE.Group();
+    const flat = (color, size, at) => { const mesh = part(arena, new THREE.PlaneGeometry(size[0], size[1]), paint(color), at, [1, 1, 1]); mesh.rotation.x = -Math.PI / 2; mesh.castShadow = false; return mesh; };
+    flat('#2F6F4A', [80, 50], [0, 0, 2]);
+    flat('#3F9160', [16, 8.5], [0, 0.01, 0.4]);
+    const line = paint('#F4F6F2');
+    for (const [x, z, w, d] of [[0, -3.85, 16, 0.1], [0, 4.65, 16, 0.1], [-8, 0.4, 0.1, 8.6], [8, 0.4, 0.1, 8.6], [0, 0.4, 0.1, 8.6]]) part(arena, GEO.box, line, [x, 0.02, z], [w, 0.02, d], false);
+    part(arena, new THREE.PlaneGeometry(90, 30), paint('#262B38'), [0, 15, -17], [1, 1, 1]).castShadow = false;
+    const tiers = [paint('#B5533C'), paint('#2F4B6E')];
+    const shirts = ['#F5CF45', '#FFFFFF', '#C0392B', '#3F7FB5', '#F2A65A'].map((color) => paint(color));
+    for (let row = 0; row < 5; row += 1) {
+      part(arena, GEO.box, tiers[row % 2], [0, 0.5 + row * 0.9, -7.6 - row * 1.6], [46, 0.9, 1.6], false);
+      // The crowd: one head and shoulders per seat, in the colours of a full house.
+      for (let seat = 0; seat < 38; seat += 1) {
+        const index = row * 38 + seat;
+        if (rand(index, 3) < 0.12) continue;
+        part(arena, GEO.ball, shirts[Math.floor(rand(index, 1) * shirts.length)], [-21.5 + seat * 1.16 + span(index, 2, -0.15, 0.15), 1.25 + row * 0.9, -7.6 - row * 1.6], [0.3, 0.36, 0.3], false);
+      }
+    }
+    return arena;
+  }
+
+  /** A concert stage at night: a platform, a truss of lamps and beams of light that sweep. */
+  buildConcert() {
+    const group = new THREE.Group();
+    const dark = paint('#1D1F29');
+    part(group, GEO.box, dark, [0, 0.35, -5.5], [18, 0.7, 5]);
+    for (const x of [-8.6, 8.6]) part(group, GEO.box, dark, [x, 4, -7.6], [0.35, 8, 0.35]);
+    part(group, GEO.box, dark, [0, 7.9, -7.6], [17.6, 0.35, 0.35]);
+    part(group, new THREE.PlaneGeometry(17, 7), paint('#2B1F3A'), [0, 4.2, -7.9], [1, 1, 1]).castShadow = false;
+    const colours = ['#FFE08A', '#FF8A7A', '#8AD1FF', '#B6FF9C', '#FFE08A'];
+    const beams = colours.map((color, index) => {
+      const lamp = new THREE.Group();
+      lamp.position.set(-7 + index * 3.5, 7.7, -7.4);
+      part(lamp, GEO.ball, glow(color), [0, 0, 0], [0.28, 0.28, 0.28], false);
+      // The beam hangs from the lamp: a long cone of light, wide where it lands.
+      const beam = part(lamp, new THREE.ConeGeometry(1, 1, 20, 1, true), glow(color, { transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }), [0, -4.4, 0], [1.7, 8.8, 1.7], false);
+      beam.renderOrder = 5;
+      group.add(lamp);
+      return [lamp, index];
+    });
+    return {
+      group,
+      animate: (time) => { for (const [lamp, index] of beams) { lamp.rotation.z = 0.32 * Math.sin(time * 0.9 + index * 1.3); lamp.rotation.x = 0.3 + 0.18 * Math.sin(time * 0.7 + index); } },
+    };
   }
 
   made(kinds, builders, name) {
@@ -507,6 +559,8 @@ export class FilmWorld {
     this.water.visible = !!place.water;
     if (place.water) this.waterColor.color.set(place.water);
     this.room.visible = !!place.wall;
+    this.arena.visible = !!place.arena;
+    this.concert.group.visible = !!place.concert;
 
     const weather = effect ? this.made(this.effects, EFFECTS, effect) : null;
     // Mist is thick air as well as wisps: it brings the haze much closer.
@@ -515,7 +569,7 @@ export class FilmWorld {
     if (haze) { this.haze.color.set(place.horizon); this.haze.near = haze[0]; this.haze.far = haze[1]; }
     weather?.tint?.(new THREE.Color(place.horizon).lerp(new THREE.Color('#ffffff'), 0.4));
 
-    this.moving = [];
+    this.moving = place.concert ? [this.concert] : [];
     for (const built of this.scenery.values()) built.group.visible = false;
     for (const built of this.effects.values()) built.group.visible = false;
     for (const name of shot.scenery || []) {

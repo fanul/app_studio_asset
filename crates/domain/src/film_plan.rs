@@ -28,6 +28,9 @@ pub const MAX_POINT_CHARS: usize = 260;
 pub const MAX_NOTES_CHARS: usize = 16_000;
 /// A long film shares one cast, so it is kept small enough to list in every chapter.
 pub const MAX_PLAN_CAST: usize = 14;
+/// Objects one chapter may bring for itself, when the film's cast has nothing that
+/// stands for what the chapter is about.
+pub const MAX_CHAPTER_CAST: usize = 3;
 
 /// One part of a long film as it is planned: what it is about and the facts it tells.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -54,11 +57,76 @@ pub struct CastSheet {
     pub cast: Vec<ScriptCast>,
 }
 
-/// The shots of one chapter, as their own answer.
+/// One chapter as its own answer: its shots, and the few objects only it needs.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct ChapterDraft {
+    pub cast: Vec<ScriptCast>,
     pub shots: Vec<Shot>,
+}
+
+/// One line of the cast a chapter is staged with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CastLine {
+    pub id: String,
+    pub size: f64,
+    pub guide: bool,
+    /// What it is: a library slug or the name its recipe gave it.
+    pub what: String,
+    pub note: String,
+}
+
+/// The cast of a film being written, as the lines its chapters are told.
+pub fn cast_lines(cast: &[ScriptCast]) -> Vec<CastLine> {
+    cast.iter()
+        .map(|member| CastLine {
+            id: member.id.clone(),
+            size: member.size,
+            guide: member.role == "guide",
+            what: match &member.recipe {
+                Some(recipe) => recipe.name.clone(),
+                None => member.uses.clone(),
+            },
+            note: member.note.clone(),
+        })
+        .collect()
+}
+
+/// What the writer of one chapter is told about it. `fixed` holds shots whose captions
+/// and seconds are already written and checked: the writer then only stages them.
+#[derive(Clone, Debug)]
+pub struct ChapterBrief<'a> {
+    pub film: &'a str,
+    pub logline: &'a str,
+    pub number: usize,
+    pub count: usize,
+    pub title: &'a str,
+    pub about: &'a str,
+    pub seconds: f64,
+    pub points: &'a [String],
+    pub before: Option<&'a str>,
+    pub fixed: Option<&'a [Shot]>,
+}
+
+impl Plan {
+    /// The brief for chapter `index` of this plan.
+    pub fn brief(&self, index: usize) -> ChapterBrief<'_> {
+        let chapter = &self.chapters[index];
+        ChapterBrief {
+            film: &self.title,
+            logline: &self.logline,
+            number: index + 1,
+            count: self.chapters.len(),
+            title: &chapter.title,
+            about: &chapter.summary,
+            seconds: chapter.seconds,
+            points: &chapter.points,
+            before: index
+                .checked_sub(1)
+                .map(|before| self.chapters[before].title.as_str()),
+            fixed: None,
+        }
+    }
 }
 
 pub fn parse_plan(answer: &str) -> Option<Plan> {
@@ -235,13 +303,13 @@ pub fn cast_prompt(plan: &Plan, library: &[CastOption]) -> String {
     }
     let _ = writeln!(
         out,
-        "\nHow to cast it:\n- 8 to {MAX_PLAN_CAST} cast members.\n- One or two guide characters who present the film: they point, react and walk on and off. Take them from the library.\n- Everything else is an object that stands for a subject of the film, plain enough to read at a glance: an arrow for a number going up or down, a coin, a building, a ballot box, a ball, a mountain. Prefer the library; write a recipe for what it lacks. Choose objects that several chapters can use.\n- Real, named people are never cast members.\n- \"size\" is the real size on stage in units (a character's height, an object's longest side; an adult is 2). Something a character holds is under 1; a building is 5 or more.\n- \"note\" says in a few words what the cast member stands for, for the writers of the chapters."
+        "\nHow to cast it:\n- 8 to {MAX_PLAN_CAST} cast members.\n- One or two guide characters who present the film: they point, react and walk on and off. Take them from the library and mark them with \"role\": \"guide\".\n- Everything else is an object that stands for a subject of the film, plain enough to read at a glance: an arrow for a number going up or down, a coin, a building, a ballot box, a ball, a mountain. Prefer the library; write a recipe for what it lacks. Choose objects that several chapters can use; a chapter can still bring a few objects of its own later.\n- Real, named people are never cast members.\n- \"size\" is the real size on stage in units (a character's height, an object's longest side; an adult is 2). Something a character holds is under 1; a building is 5 or more.\n- \"note\" says in a few words what the cast member stands for, for the writers of the chapters."
     );
     out.push_str("\nCast format:\n");
     out.push_str(
         r#"{
   "cast": [
-    { "id": "<short-lowercase-id>", "size": 2, "use": "<slug of a library asset>", "note": "<what it is for>" },
+    { "id": "<short-lowercase-id>", "size": 2, "use": "<slug of a library asset>", "role": "guide", "note": "<what it is for>" },
     { "id": "<short-lowercase-id>", "size": 1.2, "recipe": { <a recipe for something the library lacks> }, "note": "<what it is for>" }
   ]
 }
@@ -287,59 +355,118 @@ pub fn check_cast(sheet: &CastSheet, library: &[CastOption]) -> Vec<Issue> {
 
 const CHAPTER_METHOD: &str = "\
 How to write it:
-- The chapter tells its points, in their order, and nothing else. Do not add names, numbers, dates, causes or opinions that are not in the points. A point may be split over two shots; it may not be changed.
-- A new picture every 4 to 7 seconds. Each shot must look different from its neighbours: change the framing, the place or who is on screen.
-- Show it happening. If the caption says a number fell, something on screen falls. Every shot needs something that moves: it travels, grows, appears or has a motion. A shot where nothing moves is rejected.
+- The chapter tells its points, in their order, and nothing else. Do not add names, numbers, dates, causes or opinions that are not in the points.
+- A caption is a whole line that reads by itself, three words or more, starting with a capital letter: never cut one sentence across two shots. A long point becomes two whole lines, not one line in two pieces.
+- A new picture every 4 to 7 seconds. No shot repeats the staging of the shot before it: change the framing, the place or who is on screen.
+- Show it happening. If the caption says a number fell, something on screen falls. Every shot needs something that moves: it travels, grows, appears or has a motion other than breathing. A shot where nothing moves is rejected.
 - Give each shot a beat: something enters or changes in the first half, and the picture has settled before the cut.
-- The film is silent. The caption is all the viewer reads, so keep it to about 3 words per second of the shot, plain words, no exclamation marks, in the language of the points. Write numbers the way the points write them.
-- A guide character may point, react and look on, but the objects that stand for the subject do the acting.";
+- The film is silent. The caption is all the viewer reads, so keep it to about 3 words per second of the shot, plain words, no exclamation marks, in the language of the points. Write numbers the way the points write them.";
 
-/// The prompt that asks for the shots of chapter `index` of a planned and cast film.
-pub fn chapter_prompt(plan: &Plan, index: usize, cast: &[ScriptCast]) -> String {
-    let chapter = &plan.chapters[index];
-    let count = plan.chapters.len();
-    let shots = ((chapter.seconds / 5.5).round() as usize).clamp(3, 24);
+const STAGING_METHOD: &str = "\
+How to stage it:
+- The captions and their seconds are already written and checked. Answer with exactly as many shots as there are captions, in the same order. Give every shot its \"picture\", \"backdrop\", \"scenery\", \"effect\", \"transition\", \"camera\" and \"cues\"; leave \"caption\" and \"seconds\" out.
+- The picture shows what its caption says. Read each caption and ask what a viewer should see: a plane for a plane crash, rain and rising water for a flood, a flame for a fire, a stage for a concert, a plate for a meal programme.
+- A line held over several shots is told in pictures: picture 1 shows the first thing the line names, picture 2 the next, in the line's own order. A list of five things held over five shots gets one thing per shot.
+- No shot repeats the staging of the shot before it: change the framing, the place or who is on screen.
+- Show it happening. Every shot needs something that moves: it travels, grows, appears or has a motion other than breathing.
+- Give each shot a beat: something enters or changes in the first half, and the picture has settled before the cut.";
+
+const SUBJECT_RULE: &str = "\
+- A guide presents; it is never the picture by itself. Every shot must show at least one cast member that is not a guide: the thing its caption is about.";
+
+/// The prompt that asks for one chapter of a planned and cast film: its shots, or with
+/// `brief.fixed` only the staging of shots already written.
+pub fn chapter_prompt(brief: &ChapterBrief, cast: &[CastLine]) -> String {
+    let shots = match brief.fixed {
+        Some(fixed) => fixed.len(),
+        None => ((brief.seconds / 5.5).round() as usize).clamp(3, 24),
+    };
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "You are the screenwriter and director of chapter {} of {count} of a long silent explainer film for Asset Studio: \"{}\" — {}",
-        index + 1,
-        plan.title.trim(),
-        one_line(&plan.logline, 300)
+        "You are the screenwriter and director of chapter {} of {} of a long silent explainer film for Asset Studio: \"{}\" — {}",
+        brief.number,
+        brief.count,
+        brief.film.trim(),
+        one_line(brief.logline, 300)
     );
     out.push_str("The film is played with toy-like 3D characters and simple 3D objects, with one line of text on screen per shot.\n");
     out.push_str(
         "Answer with one JSON object and nothing else: no explanation, no code fence.\n\n",
     );
-    let _ = writeln!(out, "Chapter: {}", chapter.title.trim());
-    let _ = writeln!(out, "About: {}", one_line(&chapter.summary, 300));
-    let _ = writeln!(
-        out,
-        "Length: {:.0} seconds in about {shots} shots. The shots' seconds must add up to {:.0}.",
-        chapter.seconds, chapter.seconds
-    );
-    out.push_str("Points this chapter tells (the only things it may say):\n");
-    for point in &chapter.points {
-        let _ = writeln!(out, "- {}", one_line(point, MAX_POINT_CHARS));
+    let _ = writeln!(out, "Chapter: {}", brief.title.trim());
+    if !brief.about.trim().is_empty() {
+        let _ = writeln!(out, "About: {}", one_line(brief.about, 300));
     }
-    if index == 0 {
-        out.push_str("This is the opening: the first shot is a hook, a question or a surprising picture, three seconds at most.\n");
-    } else {
-        let _ = writeln!(
-            out,
-            "The chapter before this one was \"{}\". The viewer has just seen this chapter's title on screen, so start with its first point.",
-            plan.chapters[index - 1].title.trim()
-        );
+    match brief.fixed {
+        Some(fixed) => {
+            let _ = writeln!(
+                out,
+                "The chapter's {shots} captions, in order, each with the seconds it is on screen:"
+            );
+            for (index, shot) in fixed.iter().enumerate() {
+                // A line may be held over several shots while the pictures change.
+                let first = (0..=index)
+                    .rev()
+                    .take_while(|&at| fixed[at].caption == shot.caption)
+                    .last()
+                    .unwrap_or(index);
+                let held = fixed[first..]
+                    .iter()
+                    .take_while(|other| other.caption == shot.caption)
+                    .count();
+                let part = if held > 1 {
+                    format!(
+                        "  [one line held over {held} shots: this is picture {} of {held}]",
+                        index - first + 1
+                    )
+                } else {
+                    String::new()
+                };
+                let _ = writeln!(
+                    out,
+                    "{}. ({} s) {}{part}",
+                    index + 1,
+                    shot.seconds,
+                    one_line(&shot.caption, 200)
+                );
+            }
+            let _ = writeln!(out, "\n{STAGING_METHOD}\n{SUBJECT_RULE}\n");
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "Length: {:.0} seconds in about {shots} shots. The shots' seconds must add up to {:.0}.",
+                brief.seconds, brief.seconds
+            );
+            out.push_str("Points this chapter tells (the only things it may say):\n");
+            for point in brief.points {
+                let _ = writeln!(out, "- {}", one_line(point, MAX_POINT_CHARS));
+            }
+            match brief.before {
+                None => out.push_str("This is the opening: the first shot is a hook, a question or a surprising picture, three seconds at most.\n"),
+                Some(before) => {
+                    let _ = writeln!(
+                        out,
+                        "The chapter before this one was \"{}\". The viewer has just seen this chapter's title on screen, so start with its first point.",
+                        before.trim()
+                    );
+                }
+            }
+            if brief.number == brief.count {
+                out.push_str("This is the closing: the last shot states the one thing to remember and holds for a moment.\n");
+            }
+            let _ = writeln!(out, "\n{CHAPTER_METHOD}\n{SUBJECT_RULE}\n");
+        }
     }
-    if index + 1 == count {
-        out.push_str("This is the closing: the last shot states the one thing to remember and holds for a moment.\n");
-    }
-    let _ = writeln!(out, "\n{CHAPTER_METHOD}\n");
     let _ = writeln!(out, "{STAGING}\n");
 
     out.push_str("Chapter format (leave a field out to get its default: start 0, end 1, turn 0, copies 1, spread [0, 0, 0], motion \"\", ease in_out):\n");
     out.push_str(
         r#"{
+  "cast": [
+    { "id": "<short-lowercase-id>", "size": 1.5, "note": "<what it stands for>", "recipe": { <an object recipe> } }
+  ],
   "shots": [
     {
       "seconds": 5,
@@ -360,70 +487,131 @@ pub fn chapter_prompt(plan: &Plan, index: usize, cast: &[ScriptCast]) -> String 
 "#,
     );
     film::vocabulary(&mut out);
-    out.push_str("\nCast of this film. Use only these ids in \"cast\"; do not write a cast of your own. Each is already at its size.\n");
+    out.push_str("\nCast of this film. Each is already at its size.\n");
     for member in cast {
-        let kind = match &member.recipe {
-            Some(recipe) if recipe.asset_type == "character" => "character",
-            Some(_) => "object",
-            None => "library",
-        };
-        let what = if member.uses.is_empty() {
-            member
-                .recipe
-                .as_ref()
-                .map(|recipe| recipe.name.clone())
-                .unwrap_or_default()
-        } else {
-            member.uses.clone()
-        };
         let _ = writeln!(
             out,
-            "  {} — size {} — {kind} ({what}) — {}",
+            "  {} — size {} — {} ({}) — {}",
             member.id,
             member.size,
+            if member.guide { "guide" } else { "subject" },
+            one_line(&member.what, 60),
             one_line(&member.note, 120)
         );
     }
-    out.push_str("\nBefore you answer, check: the seconds add up; every caption fits its shot and says only what the points say; every cue names a cast id from the list; every shot has something that moves and a dressed set.\n");
+    let _ = writeln!(
+        out,
+        "\nThis chapter may bring up to {MAX_CHAPTER_CAST} objects of its own under \"cast\", when nothing in the list stands for what a caption is about. Give each an id that is not in the list, a size and a note; the shots of this chapter may then use it. Leave \"cast\" empty when the list is enough."
+    );
+    out.push_str("Object recipe: { \"type\": \"item\", \"name\": \"...\", \"model\": { \"palette\": [\"#RRGGBB\"], \"pieces\": [ { \"shape\": \"ball\", \"size\": [1, 1, 1], \"at\": [0, 0.5, 0], \"turn\": [0, 0, 0], \"color\": 0, \"round\": 0 } ] } }\n");
+    let _ = writeln!(out, "{}", recipes::MODEL_RULES);
+    out.push_str("- Build an object around x = 0, z = 0, resting on y = 0. The player rescales it to its size.\n");
+    out.push_str("\nBefore you answer, check: every cue names a cast id from the list or from your own \"cast\"; every shot shows something that is not a guide; every shot has something that moves and a dressed set; no shot repeats the one before it.\n");
     out
 }
 
-/// Everything wrong with one chapter's shots, checked against the film's cast.
+/// Puts the captions and seconds a chapter was given back on its shots: a stager does
+/// not get to change what the film says. Returns an issue when the count is off.
+pub fn hold_to(draft: &mut ChapterDraft, fixed: &[Shot]) -> Option<Issue> {
+    if draft.shots.len() != fixed.len() {
+        return Some(issue(
+            "film_shots_invalid",
+            "shots",
+            &format!("{} of {}", draft.shots.len(), fixed.len()),
+        ));
+    }
+    for (shot, written) in draft.shots.iter_mut().zip(fixed) {
+        shot.caption = written.caption.clone();
+        shot.seconds = written.seconds;
+    }
+    None
+}
+
+/// Everything wrong with one chapter, checked against the film's cast. `cast` is the
+/// film's own cast; what the chapter brings is checked with it.
 pub fn check_chapter(
-    plan: &Plan,
-    index: usize,
+    brief: &ChapterBrief,
     cast: &[ScriptCast],
     draft: &ChapterDraft,
     library: &[CastOption],
 ) -> Vec<Issue> {
+    let mut found = Vec::new();
+    if draft.cast.len() > MAX_CHAPTER_CAST {
+        found.push(issue(
+            "film_cast_too_large",
+            "cast",
+            &draft.cast.len().to_string(),
+        ));
+    }
+    // The chapter's own objects are subjects, whatever role they were written with.
+    let own = draft.cast.iter().cloned().map(|mut member| {
+        member.role = String::new();
+        member
+    });
     let script = FilmScript {
-        title: plan.title.clone(),
-        cast: cast.to_vec(),
+        title: brief.film.to_string(),
+        cast: cast.iter().cloned().chain(own).collect(),
         shots: draft.shots.clone(),
         ..FilmScript::default()
     };
-    // The cast was checked when it was written; a chapter answers only for its shots.
-    film::check(&script, library, Some(plan.chapters[index].seconds))
-        .into_iter()
-        .filter(|problem| !problem.field.starts_with("cast."))
-        .collect()
+    let shared = cast.len();
+    let own_cast = |field: &str| {
+        // `cast.7.size`: is 7 one of the chapter's own?
+        field
+            .strip_prefix("cast.")
+            .and_then(|rest| rest.split('.').next())
+            .and_then(|index| index.parse::<usize>().ok())
+            .is_none_or(|index| index >= shared)
+    };
+    found.extend(
+        film::check(&script, library, Some(brief.seconds))
+            .into_iter()
+            // The film's cast was checked when it was written, and captions that were
+            // handed over are not the stager's to answer for.
+            .filter(|problem| own_cast(&problem.field))
+            .filter(|problem| brief.fixed.is_none() || problem.code != "film_caption_fragment"),
+    );
+    found
+}
+
+/// The id a chapter's own object gets in the whole film: chapters choose their ids
+/// without knowing of each other, so two may both have brought a `flame`.
+pub fn chapter_cast_id(chapter: usize, id: &str) -> String {
+    format!("c{}-{id}", chapter + 1)
+}
+
+/// A chapter with its own objects renamed for the whole film, in its cues too.
+pub fn chapter_for_film(chapter: usize, mut draft: ChapterDraft) -> ChapterDraft {
+    for index in 0..draft.cast.len() {
+        let old = draft.cast[index].id.clone();
+        let new = chapter_cast_id(chapter, &old);
+        for cue in draft.shots.iter_mut().flat_map(|shot| &mut shot.cues) {
+            if cue.cast == old {
+                cue.cast = new.clone();
+            }
+        }
+        draft.cast[index].id = new;
+        draft.cast[index].role = String::new();
+    }
+    draft
 }
 
 /// Joins the chapters into one script. Every chapter opens on a fade, so a new part of
-/// the film reads as one.
+/// the film reads as one, and what a chapter brought joins the film's cast.
 pub fn assemble(
     plan: &Plan,
-    cast: Vec<ScriptCast>,
+    mut cast: Vec<ScriptCast>,
     drafts: Vec<ChapterDraft>,
     author: &str,
     brief: &str,
 ) -> FilmScript {
     let mut shots = Vec::new();
     let mut chapters = Vec::new();
-    for (chapter, draft) in plan.chapters.iter().zip(drafts) {
+    for (index, (chapter, draft)) in plan.chapters.iter().zip(drafts).enumerate() {
         if draft.shots.is_empty() {
             continue;
         }
+        let draft = chapter_for_film(index, draft);
         chapters.push(FilmChapter {
             title: chapter.title.trim().to_string(),
             shot: shots.len(),
@@ -431,6 +619,7 @@ pub fn assemble(
         let first = shots.len();
         shots.extend(draft.shots);
         shots[first].transition = "fade".to_string();
+        cast.extend(draft.cast);
     }
     FilmScript {
         title: plan.title.trim().to_string(),
@@ -486,6 +675,7 @@ mod tests {
                 uses: "guru".into(),
                 size: 2.0,
                 note: "pemandu".into(),
+                role: "guide".into(),
                 ..ScriptCast::default()
             },
             ScriptCast {
@@ -513,12 +703,18 @@ mod tests {
 
     fn draft(seconds: &[f64]) -> ChapterDraft {
         ChapterDraft {
+            cast: Vec::new(),
             shots: seconds
                 .iter()
-                .map(|&seconds| Shot {
+                .enumerate()
+                .map(|(index, &seconds)| Shot {
                     seconds,
                     caption: "IHSG turun 8 persen".into(),
                     backdrop: "day".into(),
+                    camera: crate::manifest::FilmCamera {
+                        frame: ["medium", "wide", "close"][index % 3].into(),
+                        ..Default::default()
+                    },
                     cues: vec![Cue {
                         cast: "panah".into(),
                         from: Placement {
@@ -620,29 +816,55 @@ mod tests {
         );
     }
 
+    fn flame() -> ScriptCast {
+        ScriptCast {
+            id: "api".into(),
+            size: 1.0,
+            note: "kebakaran".into(),
+            recipe: Some(Recipe {
+                asset_type: "item".into(),
+                name: "Api".into(),
+                model: Some(Model {
+                    palette: vec!["#E67E22".into()],
+                    pieces: vec![Piece {
+                        shape: "cone".into(),
+                        size: [0.5, 1.0, 0.5],
+                        at: [0.0, 0.5, 0.0],
+                        ..Piece::default()
+                    }],
+                }),
+                ..Recipe::default()
+            }),
+            ..ScriptCast::default()
+        }
+    }
+
     #[test]
     fn chapters_are_checked_against_the_cast_and_joined_in_order() {
         let (plan, cast) = (plan(), cast());
-        let text = chapter_prompt(&plan, 1, &cast);
+        let lines = cast_lines(&cast);
+        let text = chapter_prompt(&plan.brief(1), &lines);
         for needle in [
             "chapter 2 of 3",
             "Chapter: Pasar saham",
             "Length: 80 seconds in about 15 shots",
             "- IHSG turun 8 persen pada 28 Januari 2026.",
-            "panah — size 1.5 — object (Panah) — angka naik atau turun",
-            "guru — size 2 — library (guru) — pemandu",
+            "panah — size 1.5 — subject (Panah) — angka naik atau turun",
+            "guru — size 2 — guide (guru) — pemandu",
             "The chapter before this one was \"Pembuka\"",
+            "never cut one sentence across two shots",
+            "may bring up to 3 objects of its own",
         ] {
             assert!(text.contains(needle), "prompt lacks {needle}");
         }
-        assert!(chapter_prompt(&plan, 0, &cast).contains("This is the opening"));
-        assert!(chapter_prompt(&plan, 2, &cast).contains("This is the closing"));
+        assert!(chapter_prompt(&plan.brief(0), &lines).contains("This is the opening"));
+        assert!(chapter_prompt(&plan.brief(2), &lines).contains("This is the closing"));
 
         let good = draft(&[10.0, 10.0, 10.0, 10.0]);
-        assert_eq!(check_chapter(&plan, 0, &cast, &good, &library()), []);
+        assert_eq!(check_chapter(&plan.brief(0), &cast, &good, &library()), []);
         let mut bad = draft(&[10.0, 10.0]);
         bad.shots[1].cues[0].cast = "koin".into();
-        let found: Vec<(&str, String)> = check_chapter(&plan, 0, &cast, &bad, &library())
+        let found: Vec<(&str, String)> = check_chapter(&plan.brief(0), &cast, &bad, &library())
             .into_iter()
             .map(|i| (i.code, i.field))
             .collect();
@@ -651,6 +873,25 @@ mod tests {
             [
                 ("film_cast_unknown", "shots.1.cues.0.cast".to_string()),
                 ("film_length_off", "shots".to_string()),
+            ]
+        );
+
+        // What a viewer would trip over sends a chapter back: a shot with only the guide,
+        // a shot that repeats the one before, a caption that is a piece of a sentence.
+        let mut dull = draft(&[10.0, 10.0, 10.0, 10.0]);
+        dull.shots[1].cues[0].cast = "guru".into();
+        dull.shots[3].camera.frame = dull.shots[2].camera.frame.clone();
+        dull.shots[2].caption = "ke level 8.261,79".into();
+        let codes: Vec<&str> = check_chapter(&plan.brief(0), &cast, &dull, &library())
+            .iter()
+            .map(|i| i.code)
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                "film_shot_no_subject",
+                "film_caption_fragment",
+                "film_shot_repeats"
             ]
         );
 
@@ -681,5 +922,100 @@ mod tests {
                 .iter()
                 .any(|i| i.code == "film_chapters_invalid")
         );
+    }
+
+    #[test]
+    fn a_chapter_can_bring_its_own_objects_and_they_join_the_film() {
+        let (plan, cast) = (plan(), cast());
+        let mut fiery = draft(&[10.0, 10.0, 10.0, 10.0]);
+        fiery.cast = vec![flame()];
+        fiery.shots[2].cues[0].cast = "api".into();
+        assert_eq!(check_chapter(&plan.brief(0), &cast, &fiery, &library()), []);
+
+        // Its own objects are checked like any cast: this one has no size and takes an id
+        // the film already uses. The film's own cast is not checked again.
+        let mut wrong = fiery.clone();
+        wrong.cast[0].size = 0.0;
+        wrong.cast.push(ScriptCast {
+            id: "panah".into(),
+            ..flame()
+        });
+        let found: Vec<(&str, String)> = check_chapter(&plan.brief(0), &cast, &wrong, &library())
+            .into_iter()
+            .map(|i| (i.code, i.field))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("film_cast_size_missing", "cast.2.size".to_string()),
+                ("film_cast_id_invalid", "cast.3.id".to_string()),
+            ]
+        );
+        let mut crowd = fiery.clone();
+        crowd.cast = vec![flame(); 4];
+        assert_eq!(
+            check_chapter(&plan.brief(0), &cast, &crowd, &library())[0].code,
+            "film_cast_too_large"
+        );
+
+        // Two chapters may both have brought an `api`: in the film each has its own id.
+        let mut second = draft(&[10.0; 8]);
+        second.cast = vec![flame()];
+        second.shots[0].cues[0].cast = "api".into();
+        let drafts = vec![fiery, second, draft(&[10.0; 4])];
+        let script = assemble(&plan, cast, drafts, "model-x", "rekap");
+        let ids: Vec<&str> = script
+            .cast
+            .iter()
+            .map(|member| member.id.as_str())
+            .collect();
+        assert_eq!(ids, ["guru", "panah", "c1-api", "c2-api"]);
+        assert_eq!(script.shots[2].cues[0].cast, "c1-api");
+        assert_eq!(script.shots[4].cues[0].cast, "c2-api");
+        assert_eq!(film::check(&script, &library(), Some(160.0)), []);
+    }
+
+    #[test]
+    fn staging_a_written_chapter_keeps_its_words() {
+        let (plan, cast) = (plan(), cast());
+        let written = draft(&[10.0, 10.0, 10.0, 10.0]).shots;
+        let mut brief = plan.brief(0);
+        brief.fixed = Some(&written);
+        let text = chapter_prompt(&brief, &cast_lines(&cast));
+        for needle in [
+            "The chapter's 4 captions, in order",
+            "1. (10 s) IHSG turun 8 persen  [one line held over 4 shots: this is picture 1 of 4]",
+            "4. (10 s) IHSG turun 8 persen  [one line held over 4 shots: this is picture 4 of 4]",
+            "leave \"caption\" and \"seconds\" out",
+            "Every shot must show at least one cast member that is not a guide",
+        ] {
+            assert!(text.contains(needle), "prompt lacks {needle}");
+        }
+        assert!(!text.contains("Points this chapter tells"));
+
+        // The stager changed the words and the timing: both are put back.
+        let mut staged = draft(&[3.0, 3.0, 3.0, 3.0]);
+        for shot in &mut staged.shots {
+            shot.caption = "Pasar saham runtuh total".into();
+        }
+        assert_eq!(hold_to(&mut staged, &written), None);
+        assert!(staged.shots.iter().all(|shot| shot.seconds == 10.0));
+        assert_eq!(staged.shots[0].caption, "IHSG turun 8 persen");
+        assert_eq!(check_chapter(&brief, &cast, &staged, &library()), []);
+
+        // A different number of shots cannot be matched to the captions.
+        let mut short = draft(&[10.0, 10.0]);
+        assert_eq!(
+            hold_to(&mut short, &written).map(|i| (i.code, i.detail)),
+            Some(("film_shots_invalid", "2 of 4".to_string()))
+        );
+
+        // Captions handed over as pieces of a sentence are not the stager's fault.
+        let mut pieces = written.clone();
+        pieces[1].caption = "ke level 8.261,79".into();
+        brief.fixed = Some(&pieces);
+        let mut staged = draft(&[10.0, 10.0, 10.0, 10.0]);
+        assert_eq!(hold_to(&mut staged, &pieces), None);
+        assert_eq!(check_chapter(&brief, &cast, &staged, &library()), []);
     }
 }

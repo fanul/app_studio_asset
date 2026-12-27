@@ -28,7 +28,7 @@ pub struct LongProgress {
     pub tokens: u64,
 }
 
-fn not_json(field: &str) -> Vec<Issue> {
+pub(crate) fn not_json(field: &str) -> Vec<Issue> {
     vec![Issue {
         code: "recipe_not_json",
         severity: Severity::Error,
@@ -40,7 +40,7 @@ fn not_json(field: &str) -> Vec<Issue> {
 /// One conversation with the model about one thing: ask, read the answer, and send a
 /// rejected answer back with why, up to `MAX_MODEL_ATTEMPTS` times. `read` turns an
 /// answer into the thing or into the issues that reject it.
-async fn converse<M: TextModel, T>(
+pub(crate) async fn converse<M: TextModel, T>(
     model: &M,
     stage: &str,
     first: &str,
@@ -67,7 +67,7 @@ async fn converse<M: TextModel, T>(
 
 /// `converse`, tried once more from the start when the model service itself fails: a
 /// gateway timing out once is no reason to give up a film.
-async fn converse_again<M: TextModel, T>(
+pub(crate) async fn converse_again<M: TextModel, T>(
     model: &M,
     stage: &str,
     first: &str,
@@ -190,12 +190,14 @@ impl<S: Store, F: Files> Studio<S, F> {
             tokens: after_cast,
         });
         let done = AtomicUsize::new(0);
-        let (plan_ref, cast_ref, library_ref) = (&plan, &cast, &library);
+        let lines = film_plan::cast_lines(&cast);
+        let (plan_ref, cast_ref, library_ref, lines_ref) = (&plan, &cast, &library, &lines);
         let (done_ref, spent_ref) = (&done, &spent);
         let written: Vec<AppResult<(ChapterDraft, Vec<ModelCall>)>> = stream::iter(0..total)
             .map(|index| async move {
                 let stage = format!("chapter {}", index + 1);
-                let first = film_plan::chapter_prompt(plan_ref, index, cast_ref);
+                let brief = plan_ref.brief(index);
+                let first = film_plan::chapter_prompt(&brief, lines_ref);
                 let mut made = Vec::new();
                 let mut last = AppError::Validation(not_json(&stage));
                 // A chapter that will not come right gets a fresh start: a conversation
@@ -204,13 +206,7 @@ impl<S: Store, F: Files> Studio<S, F> {
                     let outcome = converse(model, &stage, &first, |answer| {
                         let draft =
                             film_plan::parse_chapter(answer).ok_or_else(|| not_json(&stage))?;
-                        let found = film_plan::check_chapter(
-                            plan_ref,
-                            index,
-                            cast_ref,
-                            &draft,
-                            library_ref,
-                        );
+                        let found = film_plan::check_chapter(&brief, cast_ref, &draft, library_ref);
                         if blocks_release(&found) {
                             Err(found)
                         } else {

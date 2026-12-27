@@ -6,6 +6,7 @@
 pub mod assets;
 pub mod error;
 pub mod export;
+pub mod film_review;
 pub mod films;
 pub mod generation;
 pub mod long_films;
