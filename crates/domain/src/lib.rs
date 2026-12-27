@@ -16,3 +16,4 @@ pub mod stage;
 pub mod staging;
 pub mod validation;
 pub mod versioning;
+pub mod wardrobe;

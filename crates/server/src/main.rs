@@ -43,6 +43,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if seeded > 0 {
         tracing::info!(templates = seeded, "seeded starter templates");
     }
+    let starters = studio.seed_starters(&Ctx::system()).await?;
+    if starters > 0 {
+        tracing::info!(characters = starters, "seeded starter characters");
+    }
 
     let listener = tokio::net::TcpListener::bind(&address).await?;
     tracing::info!(address = %listener.local_addr()?, data_dir = %data_dir.display(), "Asset Studio is listening");

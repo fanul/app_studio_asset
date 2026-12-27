@@ -254,6 +254,33 @@ pub struct Anchor {
     pub rotation: f64,
 }
 
+/// One catalogue part worn in a slot, with the colours chosen for it (`#rrggbb`).
+/// An empty `colors` list means the part's own default colours.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Worn {
+    pub part: String,
+    pub colors: Vec<String>,
+}
+
+/// What the modular figure looks like. It holds catalogue ids only, so a look stays
+/// small, diffable and lockable per area; the catalogue itself is studio data and is
+/// not part of an exported crate.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Look {
+    /// Version of the part catalogue the ids refer to.
+    pub catalog_version: u32,
+    pub skin: String,
+    pub hair: Option<Worn>,
+    pub expression: String,
+    /// Slot id (`top`, `hat`, `prop`...) to the part worn there.
+    pub wear: BTreeMap<String, Worn>,
+    pub pose: String,
+    /// Looping motion id; empty means the figure holds its pose.
+    pub motion: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct CharacterProfile {
@@ -275,6 +302,8 @@ pub struct CharacterProfile {
     pub silhouette_notes: String,
     /// Normalized body silhouette box, used for the clipping check.
     pub body_bounds: Option<Rect>,
+    /// The modular figure, when the character is built from catalogue parts.
+    pub look: Option<Look>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]

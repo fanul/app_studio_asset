@@ -11,6 +11,7 @@ pub mod mock_provider;
 pub mod ports;
 pub mod relations;
 pub mod stages;
+pub mod wardrobe;
 
 use domain::manifest::Asset;
 use domain::validation::{self, Context, Issue};

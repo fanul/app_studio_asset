@@ -197,6 +197,17 @@ pub fn validate(asset: &Asset, context: &Context) -> Vec<Issue> {
         }
     }
 
+    if let Some(look) = asset
+        .character
+        .as_ref()
+        .and_then(|profile| profile.look.as_ref())
+    {
+        for issue in crate::wardrobe::issues(look) {
+            let severity = if issue.warning { Warning } else { Error };
+            report(issue.code, severity, &issue.field, &issue.detail);
+        }
+    }
+
     let mut variant_ids = BTreeSet::new();
     for variant in &asset.variants {
         if variant.id.is_empty() || !variant_ids.insert(&variant.id) {

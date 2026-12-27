@@ -33,6 +33,9 @@ pub const COMPONENTS: [Component; 11] = [
             "/character/facial_features",
             "/character/expression_set",
             "/character/identity_locks",
+            "/character/look/skin",
+            "/character/look/hair",
+            "/character/look/expression",
         ],
     },
     Component {
@@ -51,7 +54,11 @@ pub const COMPONENTS: [Component; 11] = [
     },
     Component {
         key: "outfit",
-        paths: &["/character/outfit_slots", "/character/accessory_slots"],
+        paths: &[
+            "/character/outfit_slots",
+            "/character/accessory_slots",
+            "/character/look/wear",
+        ],
     },
     Component {
         key: "pose",
@@ -59,6 +66,8 @@ pub const COMPONENTS: [Component; 11] = [
             "/character/allowed_poses",
             "/compatibility/poses",
             "/item/compatible_poses",
+            "/character/look/pose",
+            "/character/look/motion",
         ],
     },
     Component {

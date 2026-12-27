@@ -206,6 +206,9 @@ pub fn router(app: App) -> Router {
         .route("/assets/{id}/diff", get(diff))
         .route("/assets/{id}/attachments", post(attach))
         .route("/assets/{id}/attachments/{attachment}", delete(detach))
+        .route("/wardrobe", get(wardrobe_catalog))
+        .route("/wardrobe/compose", post(wardrobe_compose))
+        .route("/wardrobe/random", post(wardrobe_random))
         .route("/tags", get(suggest_tags))
         .route("/media", post(upload))
         .route("/generate", post(generate))
@@ -379,6 +382,27 @@ async fn randomize_asset(
     Json(request): Json<RandomizeRequest>,
 ) -> ApiResult<application::Saved> {
     Ok(Json(app.randomize(&ctx, &id, request).await?))
+}
+
+/// The part catalogue, byte for byte the file the domain validates against.
+async fn wardrobe_catalog() -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        application::wardrobe::catalog_json(),
+    )
+        .into_response()
+}
+
+async fn wardrobe_compose(
+    Json(request): Json<application::wardrobe::ComposeRequest>,
+) -> ApiResult<domain::wardrobe::Composition> {
+    Ok(Json(application::wardrobe::compose(request)?))
+}
+
+async fn wardrobe_random(
+    Json(request): Json<application::wardrobe::RandomRequest>,
+) -> ApiResult<application::wardrobe::RandomLook> {
+    Ok(Json(application::wardrobe::random(request)?))
 }
 
 async fn export_asset(

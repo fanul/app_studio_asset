@@ -41,6 +41,7 @@ pub fn default_profile() -> CharacterProfile {
             width: 0.28,
             height: 0.92,
         }),
+        look: Some(crate::wardrobe::default_look()),
         ..CharacterProfile::default()
     }
 }
