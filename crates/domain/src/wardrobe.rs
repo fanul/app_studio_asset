@@ -5,7 +5,7 @@
 //! the same JSON, so part ids, slots and names have one source. How a part is drawn is
 //! the renderer's business; this module only knows which ids exist and where they fit.
 
-use crate::manifest::{Look, Worn};
+use crate::manifest::{Face, Look, Model, Worn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -15,6 +15,9 @@ pub const CATALOG_JSON: &str = include_str!("../catalog/v1.json");
 /// Longest text `compose` reads; anything longer is rejected at the boundary.
 pub const MAX_WORDS_CHARS: usize = 200;
 pub const MAX_COLORS: usize = 2;
+/// Body build runs from very thin to very heavy around an average of 0.
+pub const MIN_BUILD: i8 = -50;
+pub const MAX_BUILD: i8 = 50;
 
 /// Lock keys (see `generation::COMPONENTS`) that own a part of the look.
 pub const LOCK_IDENTITY: &str = "identity";
@@ -67,6 +70,24 @@ pub struct Starter {
     pub words: String,
     pub skin: String,
     pub hair: Vec<String>,
+    pub build: i8,
+    pub eyes: String,
+    pub nose: String,
+    pub mouth: String,
+    pub marks: Vec<String>,
+}
+
+/// A ready-made asset that is not a character: a bag, a boat, a flower.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct PropDef {
+    pub slug: String,
+    #[serde(rename = "type")]
+    pub asset_type: String,
+    pub name: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub model: Model,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -90,11 +111,16 @@ pub struct Catalog {
     pub slots: Vec<SlotDef>,
     pub parts: Vec<PartDef>,
     pub hair: Vec<Named>,
+    pub eyes: Vec<Named>,
+    pub noses: Vec<Named>,
+    pub mouths: Vec<Named>,
+    pub marks: Vec<Named>,
     pub poses: Vec<Named>,
     pub expressions: Vec<Named>,
     pub motions: Vec<Named>,
     pub words: Vec<Word>,
     pub starters: Vec<Starter>,
+    pub props: Vec<PropDef>,
 }
 
 impl Catalog {
@@ -152,6 +178,8 @@ pub fn default_look() -> Look {
         catalog_version: catalog.version,
         skin: defaults.skin.clone(),
         hair: (!defaults.hair.is_empty()).then(|| worn(&defaults.hair, &[])),
+        face: Face::default(),
+        build: 0,
         expression: defaults.expression.clone(),
         wear: defaults
             .wear
@@ -190,6 +218,17 @@ pub fn normalize(look: &mut Look) {
     }
     look.wear.values_mut().for_each(tidy);
     look.wear.retain(|_, entry| !entry.part.is_empty());
+    let face = &mut look.face;
+    for id in [&mut face.eyes, &mut face.nose, &mut face.mouth] {
+        *id = id.trim().to_string();
+    }
+    let mut marks: Vec<String> = Vec::new();
+    for mark in face.marks.iter().map(|mark| mark.trim()) {
+        if !mark.is_empty() && !marks.iter().any(|known| known == mark) {
+            marks.push(mark.to_string());
+        }
+    }
+    face.marks = marks;
 }
 
 /// A rule the look breaks. `code` doubles as the localization key (`issue.<code>`).
@@ -235,6 +274,25 @@ pub fn issues(look: &Look) -> Vec<LookIssue> {
             &look.expression,
             false,
         );
+    }
+    let shapes = [
+        ("face.eyes", &look.face.eyes, &catalog.eyes),
+        ("face.nose", &look.face.nose, &catalog.noses),
+        ("face.mouth", &look.face.mouth, &catalog.mouths),
+    ];
+    for (field, id, known) in shapes {
+        if !id.is_empty() && !has(known, id) {
+            report("look_feature_unknown", field, id, false);
+        }
+    }
+    for mark in &look.face.marks {
+        if !has(&catalog.marks, mark) {
+            report("look_feature_unknown", "face.marks", mark, false);
+        }
+    }
+    if !(MIN_BUILD..=MAX_BUILD).contains(&look.build) {
+        let detail = look.build.to_string();
+        report("look_build_invalid", "build", &detail, false);
     }
     if !has(&catalog.poses, &look.pose) {
         report("look_pose_unknown", "pose", &look.pose, false);
@@ -302,8 +360,8 @@ fn key_matches(key: &str, text: &str, tokens: &[&str]) -> bool {
 
 /// "Make from words": every catalogue word found in `text` applies its parts on top of
 /// `base`. A role word ("kurir") describes a whole outfit, so it starts from an empty
-/// wardrobe; weather, activity and feeling words only adjust what is there. Skin and
-/// hair are never touched, and nothing is invented: no match means no change.
+/// wardrobe; body, weather, activity and feeling words only adjust what is there. Skin
+/// is never touched, and nothing is invented: no match means no change.
 pub fn compose(text: &str, base: &Look) -> Composition {
     let catalog = catalog();
     let text = plain(text);
@@ -327,6 +385,24 @@ pub fn compose(text: &str, base: &Look) -> Composition {
                 ("pose", Some(id)) => look.pose = id.to_string(),
                 ("expression", Some(id)) => look.expression = id.to_string(),
                 ("motion", Some(id)) => look.motion = id.to_string(),
+                ("eyes", Some(id)) => look.face.eyes = id.to_string(),
+                ("nose", Some(id)) => look.face.nose = id.to_string(),
+                ("mouth", Some(id)) => look.face.mouth = id.to_string(),
+                ("build", _) => {
+                    if let Some(build) = value.as_i64() {
+                        look.build = build.clamp(MIN_BUILD.into(), MAX_BUILD.into()) as i8;
+                    }
+                }
+                ("hair", _) => look.hair = worn_from(value),
+                ("marks", _) => {
+                    for mark in value.as_array().into_iter().flatten() {
+                        if let Some(mark) = mark.as_str()
+                            && !look.face.marks.iter().any(|known| known == mark)
+                        {
+                            look.face.marks.push(mark.to_string());
+                        }
+                    }
+                }
                 _ => {
                     if let Some(entry) = worn_from(value)
                         && catalog.has_slot(key)
@@ -406,6 +482,19 @@ pub fn random(seed: u32, base: &Look, locked: &[String]) -> Look {
         if let Some(expression) = rng.pick(&catalog.expressions) {
             look.expression = expression.id.clone();
         }
+        let id = |entry: Option<&Named>| entry.map(|e| e.id.clone()).unwrap_or_default();
+        look.face = Face {
+            eyes: id(rng.pick(&catalog.eyes)),
+            nose: id(rng.pick(&catalog.noses)),
+            mouth: id(rng.pick(&catalog.mouths)),
+            marks: Vec::new(),
+        };
+        if rng.unit() < 0.45 {
+            look.face.marks.push(id(rng.pick(&catalog.marks)));
+        }
+        // Most people are near average; the extremes are there but rarer.
+        const BUILDS: [i8; 9] = [-32, -16, -6, 0, 0, 8, 18, 30, 44];
+        look.build = rng.pick(&BUILDS).copied().unwrap_or(0);
     }
     if !is_locked(LOCK_OUTFIT) {
         look.wear.clear();
@@ -450,6 +539,19 @@ pub fn starter_look(starter: &Starter) -> Look {
     if let Some((id, colors)) = starter.hair.split_first() {
         look.hair = Some(worn(id, colors));
     }
+    if starter.build != 0 {
+        look.build = starter.build;
+    }
+    for (shape, own) in [
+        (&mut look.face.eyes, &starter.eyes),
+        (&mut look.face.nose, &starter.nose),
+        (&mut look.face.mouth, &starter.mouth),
+    ] {
+        if !own.is_empty() {
+            *shape = own.clone();
+        }
+    }
+    look.face.marks.extend(starter.marks.iter().cloned());
     normalize(&mut look);
     look
 }
@@ -467,6 +569,12 @@ mod tests {
         let catalog: Catalog = serde_json::from_str(CATALOG_JSON).expect("catalogue is valid JSON");
         assert_eq!(catalog.version, 1);
         assert!(catalog.parts.len() > 60 && catalog.slots.len() == 10);
+        assert!(
+            !catalog.eyes.is_empty()
+                && !catalog.noses.is_empty()
+                && !catalog.mouths.is_empty()
+                && !catalog.marks.is_empty()
+        );
 
         let mut ids = std::collections::BTreeSet::new();
         for part in &catalog.parts {
@@ -491,6 +599,17 @@ mod tests {
                 slot.id
             );
         }
+        for prop in &catalog.props {
+            let found = crate::shapes::issues(&prop.model);
+            assert!(found.is_empty(), "{}: {found:?}", prop.slug);
+            let kind = crate::manifest::AssetType::parse(&prop.asset_type);
+            assert!(
+                kind.is_some_and(|kind| kind != crate::manifest::AssetType::Character),
+                "{}",
+                prop.slug
+            );
+        }
+        assert!(catalog.props.len() >= 12);
         let palette = catalog
             .skins
             .iter()
@@ -518,7 +637,7 @@ mod tests {
         for starter in &catalog.starters {
             let look = starter_look(starter);
             assert!(clean(&look), "{}: {:?}", starter.slug, issues(&look));
-            assert!(look.wear.len() >= 3, "{} is nearly naked", starter.slug);
+            assert!(!look.wear.is_empty(), "{} wears nothing", starter.slug);
         }
     }
 
@@ -595,6 +714,66 @@ mod tests {
             LOCK_POSE.to_string(),
         ];
         assert_eq!(random(7, &base, &all), base);
+    }
+
+    #[test]
+    fn body_words_shape_the_figure_and_roles_dress_it() {
+        let base = default_look();
+        // "A sumo wrestler in army clothes": the sumo word gives the body and the topknot,
+        // the soldier word, later in the catalogue, puts its clothes over the belt.
+        let composed = compose("pesumo dengan baju tentara", &base);
+        assert_eq!(composed.matched, ["sumo", "soldier"]);
+        let look = &composed.look;
+        assert!(look.build >= 40);
+        assert_eq!(look.hair.as_ref().unwrap().part, "hair-topknot");
+        assert_eq!(look.wear["top"].part, "field-shirt");
+        assert_eq!(look.wear["bottom"].part, "cargo");
+        assert!(clean(look), "{:?}", issues(look));
+
+        let alone = compose("sumo", &base).look;
+        assert_eq!(alone.wear["bottom"].part, "mawashi");
+        assert!(!alone.wear.contains_key("top"));
+
+        let thin = compose("kurus berkumis", &base);
+        assert_eq!(thin.matched, ["thin", "moustached"]);
+        assert!(thin.look.build < 0 && thin.look.face.marks == ["moustache"]);
+        assert_eq!(
+            thin.look.wear, base.wear,
+            "body words leave the clothes alone"
+        );
+    }
+
+    #[test]
+    fn face_shapes_and_build_are_checked() {
+        let mut look = default_look();
+        look.face.eyes = "almond".to_string();
+        look.face.marks = vec![" mole ".into(), "mole".into(), "".into(), "scar".into()];
+        look.build = 50;
+        normalize(&mut look);
+        assert_eq!(look.face.marks, ["mole", "scar"]);
+        assert!(clean(&look));
+
+        look.face.nose = "trunk".to_string();
+        look.face.marks.push("third-eye".to_string());
+        look.build = 77;
+        let found: Vec<(&str, String)> = issues(&look)
+            .into_iter()
+            .map(|issue| (issue.code, issue.field))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "look_feature_unknown",
+                    "character.look.face.nose".to_string()
+                ),
+                (
+                    "look_feature_unknown",
+                    "character.look.face.marks".to_string()
+                ),
+                ("look_build_invalid", "character.look.build".to_string()),
+            ]
+        );
     }
 
     #[test]

@@ -209,6 +209,9 @@ pub fn router(app: App) -> Router {
         .route("/wardrobe", get(wardrobe_catalog))
         .route("/wardrobe/compose", post(wardrobe_compose))
         .route("/wardrobe/random", post(wardrobe_random))
+        .route("/recipes", post(create_from_recipe))
+        .route("/recipes/prompt", get(recipe_prompt))
+        .route("/assets/{id}/recipe", get(recipe_of))
         .route("/tags", get(suggest_tags))
         .route("/media", post(upload))
         .route("/generate", post(generate))
@@ -403,6 +406,44 @@ async fn wardrobe_random(
     Json(request): Json<application::wardrobe::RandomRequest>,
 ) -> ApiResult<application::wardrobe::RandomLook> {
     Ok(Json(application::wardrobe::random(request)?))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PromptParams {
+    brief: String,
+    #[serde(rename = "type")]
+    asset_type: String,
+}
+
+/// The text to hand a language model so it answers with a recipe.
+async fn recipe_prompt(Query(params): Query<PromptParams>) -> ApiResult<Value> {
+    let kind = if params.asset_type.is_empty() {
+        "character"
+    } else {
+        &params.asset_type
+    };
+    let prompt = application::recipes::prompt(&params.brief, kind)?;
+    Ok(Json(json!({ "prompt": prompt })))
+}
+
+async fn create_from_recipe(
+    State(app): State<App>,
+    Extension(ctx): Extension<Ctx>,
+    Json(recipe): Json<domain::recipes::Recipe>,
+) -> Result<Response, ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(app.create_from_recipe(&ctx, recipe).await?),
+    )
+        .into_response())
+}
+
+async fn recipe_of(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> ApiResult<domain::recipes::Recipe> {
+    Ok(Json(app.recipe_of(&id).await?))
 }
 
 async fn export_asset(

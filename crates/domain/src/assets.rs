@@ -237,6 +237,12 @@ pub fn normalize(asset: &mut Asset) {
         asset.character = None;
     }
 
+    if asset.asset_type == AssetType::Character {
+        asset.model = None;
+    } else if let Some(model) = &mut asset.model {
+        crate::shapes::normalize(model);
+    }
+
     sync_system_tags(asset);
     asset.free_tags = clean_list(asset.free_tags.iter().map(|tag| tag.trim().to_string()));
     asset.locks = clean_list(asset.locks.iter().map(|lock| normalize_tag(lock)));

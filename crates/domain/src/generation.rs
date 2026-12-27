@@ -35,6 +35,8 @@ pub const COMPONENTS: [Component; 11] = [
             "/character/identity_locks",
             "/character/look/skin",
             "/character/look/hair",
+            "/character/look/face",
+            "/character/look/build",
             "/character/look/expression",
         ],
     },
@@ -79,6 +81,7 @@ pub const COMPONENTS: [Component; 11] = [
             "/item/bounding_box",
             "/item/collision_bounds",
             "/item/default_orientation",
+            "/model",
         ],
     },
     Component {
@@ -130,6 +133,7 @@ pub fn components_for(asset_type: AssetType) -> Vec<&'static str> {
                 .any(|path| match path.split('/').nth(1) {
                     Some("character") => character,
                     Some("item") => item,
+                    Some("model") => !character,
                     _ => true,
                 })
         })

@@ -679,7 +679,8 @@ async fn stage_drag_drop_paths_jump_and_deterministic_playback() {
 async fn starter_characters_are_seeded_once_and_a_locked_outfit_survives_randomize() {
     let dir = temp_dir("starters");
     let studio = open(&dir).await;
-    let expected = domain::wardrobe::catalog().starters.len();
+    let catalog = domain::wardrobe::catalog();
+    let expected = catalog.starters.len() + catalog.props.len();
     assert_eq!(studio.seed_starters(&ctx()).await.unwrap(), expected);
     assert_eq!(
         studio.seed_starters(&ctx()).await.unwrap(),

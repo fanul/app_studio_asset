@@ -208,6 +208,12 @@ pub fn validate(asset: &Asset, context: &Context) -> Vec<Issue> {
         }
     }
 
+    if let Some(model) = &asset.model {
+        for issue in crate::shapes::issues(model) {
+            report(issue.code, Error, &issue.field, &issue.detail);
+        }
+    }
+
     let mut variant_ids = BTreeSet::new();
     for variant in &asset.variants {
         if variant.id.is_empty() || !variant_ids.insert(&variant.id) {

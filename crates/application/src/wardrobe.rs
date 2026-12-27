@@ -7,6 +7,7 @@ use crate::ports::{Change, Files, Store};
 use crate::{Ctx, Studio, audit, new_id, now};
 use domain::assets;
 use domain::manifest::{AssetType, Look};
+use domain::recipes::{self, Recipe};
 use domain::versioning::{self, SnapshotReason};
 use domain::wardrobe::{self, Composition};
 use serde::{Deserialize, Serialize};
@@ -77,7 +78,7 @@ pub fn random(request: RandomRequest) -> AppResult<RandomLook> {
 }
 
 impl<S: Store, F: Files> Studio<S, F> {
-    /// Adds the catalogue's starter characters that the library does not have yet.
+    /// Adds the catalogue's starter characters and props that the library does not have yet.
     /// A starter is recognised by its slug, also among deleted assets, so one the user
     /// removed stays removed. Safe to run on every start.
     pub async fn seed_starters(&self, ctx: &Ctx) -> AppResult<usize> {
@@ -108,6 +109,37 @@ impl<S: Store, F: Files> Studio<S, F> {
             )));
             changes.push(Change::PutAsset(asset));
             slugs.push(starter.slug.clone());
+        }
+        for prop in &wardrobe::catalog().props {
+            if stored.iter().any(|known| known.asset.slug == prop.slug) {
+                continue;
+            }
+            let recipe = Recipe {
+                asset_type: prop.asset_type.clone(),
+                name: prop.name.clone(),
+                tags: prop.tags.clone(),
+                author: "Asset Studio".to_string(),
+                model: Some(prop.model.clone()),
+                ..Recipe::default()
+            };
+            let mut asset = recipes::build(&recipe, new_id(), &now());
+            asset.slug = prop.slug.clone();
+            asset.source = domain::manifest::Source::Manual;
+            asset.template = true;
+            asset.version = 1;
+            asset.license = "CC0-1.0".to_string();
+            if let Some(profile) = &mut asset.item {
+                profile.category = prop.category.clone();
+            }
+            self.prepare(&mut asset).await?;
+            changes.push(Change::PutSnapshot(versioning::snapshot(
+                new_id(),
+                &asset,
+                SnapshotReason::Save,
+                &now(),
+            )));
+            changes.push(Change::PutAsset(asset));
+            slugs.push(prop.slug.clone());
         }
         if slugs.is_empty() {
             return Ok(0);

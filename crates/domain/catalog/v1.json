@@ -54,6 +54,7 @@
     { "id": "school-shorts", "slot": "bottom", "name": { "id": "Celana seragam", "en": "Uniform shorts" }, "shape": "bottom", "params": { "kind": "shorts" }, "colors": ["#C8433B", "#A3342E"], "tags": ["sekolah", "school", "seragam"] },
     { "id": "skirt", "slot": "bottom", "name": { "id": "Rok", "en": "Skirt" }, "shape": "bottom", "params": { "kind": "skirt" }, "colors": ["#C8433B", "#A3342E"], "tags": ["rok", "skirt"] },
     { "id": "long-skirt", "slot": "bottom", "name": { "id": "Rok panjang", "en": "Long skirt" }, "shape": "bottom", "params": { "kind": "long-skirt" }, "colors": ["#4B5563", "#374151"], "tags": ["rok", "skirt", "panjang"] },
+    { "id": "mawashi", "slot": "bottom", "name": { "id": "Mawashi", "en": "Mawashi belt" }, "shape": "bottom", "params": { "kind": "mawashi" }, "colors": ["#2F4B6E", "#E7C36A"], "tags": ["sumo", "olahraga"] },
     { "id": "sarong", "slot": "bottom", "name": { "id": "Sarung", "en": "Sarong" }, "shape": "bottom", "params": { "kind": "long-skirt", "pattern": "plaid" }, "colors": ["#2F6B4F", "#E7C36A"], "tags": ["sarung", "tradisional", "traditional"] },
 
     { "id": "sneakers", "slot": "shoes", "name": { "id": "Sneakers", "en": "Sneakers" }, "shape": "shoes", "params": { "kind": "sneaker" }, "colors": ["#FAFAF7", "#C8433B"], "tags": ["kasual", "olahraga"] },
@@ -115,7 +116,44 @@
     { "id": "hair-ponytail", "name": { "id": "Kuncir", "en": "Ponytail" }, "params": { "kind": "ponytail" } },
     { "id": "hair-bun", "name": { "id": "Cepol", "en": "Bun" }, "params": { "kind": "bun" } },
     { "id": "hair-curly", "name": { "id": "Keriting", "en": "Curly" }, "params": { "kind": "curly" } },
-    { "id": "hair-spiky", "name": { "id": "Jabrik", "en": "Spiky" }, "params": { "kind": "spiky" } }
+    { "id": "hair-spiky", "name": { "id": "Jabrik", "en": "Spiky" }, "params": { "kind": "spiky" } },
+    { "id": "hair-topknot", "name": { "id": "Cepol atas", "en": "Topknot" }, "params": { "kind": "topknot" } }
+  ],
+  "eyes": [
+    { "id": "round", "name": { "id": "Bulat", "en": "Round" } },
+    { "id": "oval", "name": { "id": "Lonjong", "en": "Oval" } },
+    { "id": "almond", "name": { "id": "Sipit", "en": "Almond" } },
+    { "id": "big", "name": { "id": "Besar", "en": "Big" } },
+    { "id": "small", "name": { "id": "Kecil", "en": "Small" } },
+    { "id": "lashes", "name": { "id": "Berbulu mata", "en": "Lashes" } }
+  ],
+  "noses": [
+    { "id": "button", "name": { "id": "Mungil", "en": "Button" } },
+    { "id": "round", "name": { "id": "Bulat", "en": "Round" } },
+    { "id": "pointed", "name": { "id": "Mancung", "en": "Pointed" } },
+    { "id": "wide", "name": { "id": "Lebar", "en": "Wide" } },
+    { "id": "none", "name": { "id": "Tanpa hidung", "en": "No nose" } }
+  ],
+  "mouths": [
+    { "id": "medium", "name": { "id": "Sedang", "en": "Medium" } },
+    { "id": "small", "name": { "id": "Kecil", "en": "Small" } },
+    { "id": "wide", "name": { "id": "Lebar", "en": "Wide" } },
+    { "id": "full", "name": { "id": "Tebal", "en": "Full lips" } },
+    { "id": "tooth", "name": { "id": "Gigi kelinci", "en": "Buck tooth" } }
+  ],
+  "marks": [
+    { "id": "freckles", "name": { "id": "Bintik", "en": "Freckles" } },
+    { "id": "mole", "name": { "id": "Tahi lalat", "en": "Mole" } },
+    { "id": "blush", "name": { "id": "Pipi merona", "en": "Rosy cheeks" } },
+    { "id": "dimples", "name": { "id": "Lesung pipi", "en": "Dimples" } },
+    { "id": "thick-brows", "name": { "id": "Alis tebal", "en": "Thick brows" } },
+    { "id": "moustache", "name": { "id": "Kumis", "en": "Moustache" } },
+    { "id": "beard", "name": { "id": "Jenggot", "en": "Beard" } },
+    { "id": "stubble", "name": { "id": "Brewok tipis", "en": "Stubble" } },
+    { "id": "wrinkles", "name": { "id": "Kerutan", "en": "Wrinkles" } },
+    { "id": "eyebags", "name": { "id": "Kantung mata", "en": "Eye bags" } },
+    { "id": "scar", "name": { "id": "Bekas luka", "en": "Scar" } },
+    { "id": "bandage", "name": { "id": "Plester", "en": "Plaster" } }
   ],
   "poses": [
     { "id": "idle", "name": { "id": "Diam", "en": "Standing" } },
@@ -163,6 +201,7 @@
     { "id": "turn", "name": { "id": "Berputar", "en": "Turning" } }
   ],
   "words": [
+    { "id": "sumo", "kind": "role", "name": { "id": "Pesumo", "en": "Sumo wrestler" }, "keys": ["sumo", "pesumo", "rikishi"], "set": { "bottom": "mawashi", "build": 46, "hair": ["hair-topknot", "#1F1A17"], "pose": "hips", "expression": "focused" } },
     { "id": "courier", "kind": "role", "name": { "id": "Kurir", "en": "Courier" }, "keys": ["kurir", "courier", "ojol", "pengantar"], "set": { "top": ["polo", "#2F8F5B", "#FAFAF7"], "bottom": "jeans", "shoes": "sneakers", "hat": ["cap", "#2F8F5B", "#FAFAF7"], "bag": "delivery-bag", "prop": "parcel", "pose": "hold", "expression": "happy" } },
     { "id": "student", "kind": "role", "name": { "id": "Pelajar", "en": "Student" }, "keys": ["pelajar", "siswa", "murid", "sekolah", "student", "school"], "set": { "top": "school-shirt", "bottom": "school-shorts", "shoes": "school-shoes", "hat": ["cap", "#C8433B", "#FAFAF7"], "bag": "backpack", "prop": "book", "pose": "wave", "expression": "happy" } },
     { "id": "doctor", "kind": "role", "name": { "id": "Dokter", "en": "Doctor" }, "keys": ["dokter", "doctor"], "set": { "top": ["shirt", "#BFD8EA", "#9AA3AD"], "outer": "lab-coat", "bottom": "trousers", "shoes": "loafers", "neck": "stethoscope", "glasses": "round-glasses", "prop": "clipboard", "pose": "hold", "expression": "relieved" } },
@@ -182,6 +221,13 @@
     { "id": "hiker", "kind": "role", "name": { "id": "Pendaki", "en": "Hiker" }, "keys": ["pendaki", "gunung", "hiker", "kemah", "camping", "mendaki"], "set": { "top": "flannel", "outer": "windbreaker", "bottom": "cargo", "shoes": "boots", "hat": "beanie", "bag": "backpack", "prop": "flashlight", "pose": "point", "expression": "happy" } },
     { "id": "gamer", "kind": "role", "name": { "id": "Gamer", "en": "Gamer" }, "keys": ["gamer", "musik", "music", "streamer", "podcast"], "set": { "top": "hoodie", "bottom": "track", "shoes": "sneakers", "hat": "headphones", "prop": "phone", "pose": "phone", "expression": "focused" } },
     { "id": "soldier", "kind": "role", "name": { "id": "Prajurit", "en": "Soldier" }, "keys": ["tentara", "prajurit", "tni", "soldier", "army"], "set": { "top": "field-shirt", "bottom": "cargo", "shoes": "boots", "hat": "beret", "bag": "backpack", "pose": "salute", "expression": "focused" } },
+
+    { "id": "heavy", "kind": "body", "name": { "id": "Gemuk", "en": "Heavy" }, "keys": ["gemuk", "gendut", "tambun", "buncit", "heavy", "chubby"], "set": { "build": 38 } },
+    { "id": "thin", "kind": "body", "name": { "id": "Kurus", "en": "Thin" }, "keys": ["kurus", "ceking", "langsing", "thin", "skinny"], "set": { "build": -38 } },
+    { "id": "moustached", "kind": "body", "name": { "id": "Berkumis", "en": "Moustached" }, "keys": ["kumis", "moustache", "mustache"], "set": { "marks": ["moustache"] } },
+    { "id": "bearded", "kind": "body", "name": { "id": "Berjenggot", "en": "Bearded" }, "keys": ["jenggot", "brewok", "beard", "bearded"], "set": { "marks": ["beard"] } },
+    { "id": "old", "kind": "body", "name": { "id": "Lansia", "en": "Elderly" }, "keys": ["kakek", "nenek", "lansia", "tua", "elderly", "grandpa", "grandma"], "set": { "marks": ["wrinkles"], "eyes": "small" } },
+    { "id": "freckled", "kind": "body", "name": { "id": "Berbintik", "en": "Freckled" }, "keys": ["bintik", "freckles", "freckled"], "set": { "marks": ["freckles"] } },
 
     { "id": "rain", "kind": "weather", "name": { "id": "Hujan", "en": "Rain" }, "keys": ["hujan", "rain", "gerimis", "badai"], "set": { "outer": "raincoat", "shoes": "rain-boots", "prop": "umbrella", "pose": "hold" } },
     { "id": "sunny", "kind": "weather", "name": { "id": "Panas", "en": "Sunny" }, "keys": ["panas", "terik", "cerah", "sunny", "kemarau"], "set": { "hat": "bucket", "glasses": "sunglasses" } },
@@ -208,16 +254,121 @@
   ],
   "starters": [
     { "slug": "kurir", "name": "Kurir", "words": "kurir", "skin": "#D9A273", "hair": ["hair-short", "#1F1A17"] },
-    { "slug": "pelajar", "name": "Pelajar", "words": "pelajar", "skin": "#EDC29B", "hair": ["hair-side", "#1F1A17"] },
+    { "slug": "pelajar", "name": "Pelajar", "words": "pelajar", "skin": "#EDC29B", "hair": ["hair-side", "#1F1A17"], "build": -18, "eyes": "big", "mouth": "tooth", "marks": ["freckles"] },
     { "slug": "dokter", "name": "Dokter", "words": "dokter", "skin": "#F7DCC0", "hair": ["hair-bob", "#3B2A20"] },
-    { "slug": "petani", "name": "Petani", "words": "petani", "skin": "#B97D4F", "hair": ["hair-short", "#1F1A17"] },
+    { "slug": "petani", "name": "Petani", "words": "petani", "skin": "#B97D4F", "hair": ["hair-short", "#1F1A17"], "marks": ["moustache", "wrinkles"], "nose": "wide" },
     { "slug": "pekerja-proyek", "name": "Pekerja proyek", "words": "proyek", "skin": "#D9A273", "hair": ["hair-spiky", "#1F1A17"] },
-    { "slug": "koki", "name": "Koki", "words": "koki", "skin": "#EDC29B", "hair": ["hair-bun", "#3B2A20"] },
-    { "slug": "guru", "name": "Guru", "words": "guru", "skin": "#D9A273", "hair": ["hair-long", "#1F1A17"] },
-    { "slug": "pendaki", "name": "Pendaki", "words": "pendaki", "skin": "#B97D4F", "hair": ["hair-curly", "#3B2A20"] },
+    { "slug": "koki", "name": "Koki", "words": "koki", "skin": "#EDC29B", "hair": ["hair-bun", "#3B2A20"], "build": 30, "marks": ["blush"], "nose": "round" },
+    { "slug": "guru", "name": "Guru", "words": "guru", "skin": "#D9A273", "hair": ["hair-long", "#1F1A17"], "eyes": "lashes", "mouth": "full", "marks": ["mole"] },
+    { "slug": "pendaki", "name": "Pendaki", "words": "pendaki", "skin": "#B97D4F", "hair": ["hair-curly", "#3B2A20"], "marks": ["stubble"], "nose": "pointed" },
     { "slug": "pelukis", "name": "Pelukis", "words": "pelukis", "skin": "#F7DCC0", "hair": ["hair-ponytail", "#B5533C"] },
     { "slug": "santri", "name": "Santri", "words": "santri", "skin": "#D9A273", "hair": ["hair-short", "#1F1A17"] },
     { "slug": "atlet", "name": "Atlet", "words": "atlet riang", "skin": "#8E5A36", "hair": ["hair-spiky", "#1F1A17"] },
-    { "slug": "wisatawan", "name": "Wisatawan", "words": "wisatawan", "skin": "#EDC29B", "hair": ["hair-long", "#A9713F"] }
+    { "slug": "wisatawan", "name": "Wisatawan", "words": "wisatawan", "skin": "#EDC29B", "hair": ["hair-long", "#A9713F"] },
+    { "slug": "pesumo", "name": "Pesumo", "words": "sumo", "skin": "#EDC29B", "eyes": "almond", "nose": "wide" }
+  ],
+  "props": [
+    { "slug": "tas", "type": "item", "name": "Tas", "category": "bag", "tags": ["tas", "bag"],
+      "model": { "palette": ["#8C4A2B", "#6B3820", "#E7C36A"], "pieces": [
+        { "shape": "box", "size": [0.56, 0.4, 0.24], "at": [0, 0.2, 0], "color": 0, "round": 0.07 },
+        { "shape": "box", "size": [0.58, 0.15, 0.26], "at": [0, 0.34, 0], "color": 1, "round": 0.06 },
+        { "shape": "torus", "size": [0.32, 0.34, 0.045], "at": [0, 0.42, 0], "color": 1 },
+        { "shape": "ball", "size": [0.07, 0.07, 0.05], "at": [0, 0.27, 0.13], "color": 2 }
+      ] } },
+    { "slug": "kapal", "type": "item", "name": "Kapal", "category": "boat", "tags": ["kapal", "perahu", "boat", "laut"],
+      "model": { "palette": ["#8C4A2B", "#D9B36A", "#FAFAF7", "#C8433B"], "pieces": [
+        { "shape": "box", "size": [1.9, 0.36, 0.62], "at": [0, 0.2, 0], "color": 0, "round": 0.16 },
+        { "shape": "box", "size": [1.7, 0.06, 0.54], "at": [0, 0.4, 0], "color": 1, "round": 0.02 },
+        { "shape": "box", "size": [0.5, 0.3, 0.36], "at": [-0.45, 0.58, 0], "color": 2, "round": 0.05 },
+        { "shape": "cylinder", "size": [0.06, 1.5, 0.06], "at": [0.15, 1.15, 0], "color": 1 },
+        { "shape": "cone", "size": [0.9, 1.1, 0.05], "at": [0.15, 1.3, 0], "color": 2 },
+        { "shape": "box", "size": [0.22, 0.13, 0.02], "at": [0.27, 1.84, 0], "color": 3 }
+      ] } },
+    { "slug": "bunga", "type": "item", "name": "Bunga", "category": "plant", "tags": ["bunga", "flower", "tanaman"],
+      "model": { "palette": ["#B5533C", "#5A3A22", "#2F8F5B", "#E27FA3", "#F2C230"], "pieces": [
+        { "shape": "cylinder", "size": [0.36, 0.3, 0.36], "at": [0, 0.15, 0], "color": 0 },
+        { "shape": "cylinder", "size": [0.32, 0.04, 0.32], "at": [0, 0.3, 0], "color": 1 },
+        { "shape": "cylinder", "size": [0.045, 0.72, 0.045], "at": [0, 0.66, 0], "color": 2 },
+        { "shape": "ball", "size": [0.28, 0.07, 0.13], "at": [0.14, 0.56, 0], "color": 2, "turn": [0, 0, 24] },
+        { "shape": "ball", "size": [0.28, 0.07, 0.13], "at": [-0.14, 0.7, 0], "color": 2, "turn": [0, 0, -24] },
+        { "shape": "ball", "size": [0.2, 0.2, 0.08], "at": [0.16, 1.08, 0], "color": 3 },
+        { "shape": "ball", "size": [0.2, 0.2, 0.08], "at": [0.08, 1.219, 0], "color": 3 },
+        { "shape": "ball", "size": [0.2, 0.2, 0.08], "at": [-0.08, 1.219, 0], "color": 3 },
+        { "shape": "ball", "size": [0.2, 0.2, 0.08], "at": [-0.16, 1.08, 0], "color": 3 },
+        { "shape": "ball", "size": [0.2, 0.2, 0.08], "at": [-0.08, 0.941, 0], "color": 3 },
+        { "shape": "ball", "size": [0.2, 0.2, 0.08], "at": [0.08, 0.941, 0], "color": 3 },
+        { "shape": "ball", "size": [0.18, 0.18, 0.12], "at": [0, 1.08, 0.02], "color": 4 }
+      ] } },
+    { "slug": "pohon", "type": "environment", "name": "Pohon", "category": "plant", "tags": ["pohon", "tree", "alam"],
+      "model": { "palette": ["#7A4B2A", "#2F8F5B", "#3FA36B"], "pieces": [
+        { "shape": "cylinder", "size": [0.3, 1.2, 0.3], "at": [0, 0.6, 0], "color": 0 },
+        { "shape": "ball", "size": [1.3, 1.1, 1.3], "at": [0, 1.75, 0], "color": 1 },
+        { "shape": "ball", "size": [0.9, 0.8, 0.9], "at": [0.45, 1.45, 0.1], "color": 2 },
+        { "shape": "ball", "size": [0.9, 0.8, 0.9], "at": [-0.45, 1.5, -0.1], "color": 2 }
+      ] } },
+    { "slug": "peti", "type": "item", "name": "Peti kayu", "category": "container", "tags": ["peti", "kotak", "crate"],
+      "model": { "palette": ["#C99A5B", "#7A4B2A"], "pieces": [
+        { "shape": "box", "size": [0.8, 0.8, 0.8], "at": [0, 0.4, 0], "color": 0, "round": 0.03 },
+        { "shape": "box", "size": [0.84, 0.1, 0.84], "at": [0, 0.12, 0], "color": 1, "round": 0.02 },
+        { "shape": "box", "size": [0.84, 0.1, 0.84], "at": [0, 0.68, 0], "color": 1, "round": 0.02 }
+      ] } },
+    { "slug": "kursi", "type": "item", "name": "Kursi", "category": "furniture", "tags": ["kursi", "chair", "perabot"],
+      "model": { "palette": ["#D9B36A", "#7A4B2A"], "pieces": [
+        { "shape": "box", "size": [0.6, 0.08, 0.6], "at": [0, 0.57, 0], "color": 0, "round": 0.02 },
+        { "shape": "box", "size": [0.6, 0.6, 0.08], "at": [0, 0.9, -0.26], "color": 0, "round": 0.02 },
+        { "shape": "cylinder", "size": [0.06, 0.55, 0.06], "at": [0.24, 0.275, 0.24], "color": 1 },
+        { "shape": "cylinder", "size": [0.06, 0.55, 0.06], "at": [0.24, 0.275, -0.24], "color": 1 },
+        { "shape": "cylinder", "size": [0.06, 0.55, 0.06], "at": [-0.24, 0.275, 0.24], "color": 1 },
+        { "shape": "cylinder", "size": [0.06, 0.55, 0.06], "at": [-0.24, 0.275, -0.24], "color": 1 }
+      ] } },
+    { "slug": "meja", "type": "item", "name": "Meja", "category": "furniture", "tags": ["meja", "table", "perabot"],
+      "model": { "palette": ["#D9B36A", "#7A4B2A"], "pieces": [
+        { "shape": "box", "size": [1.4, 0.08, 0.8], "at": [0, 0.9, 0], "color": 0, "round": 0.02 },
+        { "shape": "cylinder", "size": [0.08, 0.86, 0.08], "at": [0.6, 0.43, 0.3], "color": 1 },
+        { "shape": "cylinder", "size": [0.08, 0.86, 0.08], "at": [0.6, 0.43, -0.3], "color": 1 },
+        { "shape": "cylinder", "size": [0.08, 0.86, 0.08], "at": [-0.6, 0.43, 0.3], "color": 1 },
+        { "shape": "cylinder", "size": [0.08, 0.86, 0.08], "at": [-0.6, 0.43, -0.3], "color": 1 }
+      ] } },
+    { "slug": "lampu-jalan", "type": "environment", "name": "Lampu jalan", "category": "light", "tags": ["lampu", "lamp", "jalan"],
+      "model": { "palette": ["#2B2D33", "#F8DC6F"], "pieces": [
+        { "shape": "cylinder", "size": [0.3, 0.1, 0.3], "at": [0, 0.05, 0], "color": 0 },
+        { "shape": "cylinder", "size": [0.08, 2.4, 0.08], "at": [0, 1.25, 0], "color": 0 },
+        { "shape": "box", "size": [0.5, 0.06, 0.06], "at": [0.22, 2.42, 0], "color": 0, "round": 0.02 },
+        { "shape": "ball", "size": [0.3, 0.3, 0.3], "at": [0.45, 2.3, 0], "color": 1 }
+      ] } },
+    { "slug": "bola", "type": "item", "name": "Bola", "category": "toy", "tags": ["bola", "ball", "olahraga"],
+      "model": { "palette": ["#FAFAF7", "#C8433B"], "pieces": [
+        { "shape": "ball", "size": [0.5, 0.5, 0.5], "at": [0, 0.25, 0], "color": 0 },
+        { "shape": "torus", "size": [0.52, 0.52, 0.05], "at": [0, 0.25, 0], "color": 1 },
+        { "shape": "torus", "size": [0.52, 0.52, 0.05], "at": [0, 0.25, 0], "color": 1, "turn": [0, 90, 0] }
+      ] } },
+    { "slug": "rumah", "type": "environment", "name": "Rumah", "category": "building", "tags": ["rumah", "house", "bangunan"],
+      "model": { "palette": ["#F1E4C6", "#B5533C", "#7A4B2A", "#8FD3E8"], "pieces": [
+        { "shape": "box", "size": [1.8, 1.2, 1.4], "at": [0, 0.6, 0], "color": 0, "round": 0.02 },
+        { "shape": "cone", "size": [2.4, 0.9, 2.0], "at": [0, 1.65, 0], "color": 1 },
+        { "shape": "box", "size": [0.36, 0.7, 0.04], "at": [0, 0.35, 0.71], "color": 2, "round": 0.01 },
+        { "shape": "box", "size": [0.3, 0.3, 0.04], "at": [0.55, 0.75, 0.71], "color": 3, "round": 0.01 },
+        { "shape": "box", "size": [0.3, 0.3, 0.04], "at": [-0.55, 0.75, 0.71], "color": 3, "round": 0.01 },
+        { "shape": "box", "size": [0.2, 0.5, 0.2], "at": [0.5, 1.75, 0.2], "color": 2, "round": 0.01 }
+      ] } },
+    { "slug": "mobil", "type": "item", "name": "Mobil", "category": "vehicle", "tags": ["mobil", "car", "kendaraan"],
+      "model": { "palette": ["#C8433B", "#8FD3E8", "#2B2D33", "#F8DC6F"], "pieces": [
+        { "shape": "box", "size": [1.8, 0.45, 0.8], "at": [0, 0.44, 0], "color": 0, "round": 0.12 },
+        { "shape": "box", "size": [0.95, 0.42, 0.72], "at": [-0.1, 0.84, 0], "color": 0, "round": 0.12 },
+        { "shape": "box", "size": [0.8, 0.24, 0.74], "at": [-0.1, 0.86, 0], "color": 1, "round": 0.06 },
+        { "shape": "cylinder", "size": [0.42, 0.16, 0.42], "at": [0.55, 0.21, 0.36], "color": 2, "turn": [90, 0, 0] },
+        { "shape": "cylinder", "size": [0.42, 0.16, 0.42], "at": [0.55, 0.21, -0.36], "color": 2, "turn": [90, 0, 0] },
+        { "shape": "cylinder", "size": [0.42, 0.16, 0.42], "at": [-0.55, 0.21, 0.36], "color": 2, "turn": [90, 0, 0] },
+        { "shape": "cylinder", "size": [0.42, 0.16, 0.42], "at": [-0.55, 0.21, -0.36], "color": 2, "turn": [90, 0, 0] },
+        { "shape": "ball", "size": [0.12, 0.12, 0.06], "at": [0.9, 0.46, 0.25], "color": 3 },
+        { "shape": "ball", "size": [0.12, 0.12, 0.06], "at": [0.9, 0.46, -0.25], "color": 3 }
+      ] } },
+    { "slug": "awan", "type": "environment", "name": "Awan", "category": "sky", "tags": ["awan", "cloud", "langit"],
+      "model": { "palette": ["#FAFAF7"], "pieces": [
+        { "shape": "ball", "size": [0.9, 0.6, 0.5], "at": [0, 1.9, 0], "color": 0 },
+        { "shape": "ball", "size": [0.6, 0.45, 0.45], "at": [0.5, 1.8, 0], "color": 0 },
+        { "shape": "ball", "size": [0.6, 0.45, 0.45], "at": [-0.5, 1.82, 0], "color": 0 },
+        { "shape": "ball", "size": [0.5, 0.4, 0.4], "at": [0.15, 2.12, 0], "color": 0 }
+      ] } }
   ]
 }
